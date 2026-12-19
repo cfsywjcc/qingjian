@@ -57,6 +57,7 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 | K23 | 手写入口·功能面板 | `k23_handwriting_functions` | 待补 | 常用功能 9 格变 10 格，「手写」第 4 格 |
 | K24 | 手写入口·输入方式 | `k24_handwriting_picker` | 待补 | 7 项变 8 项，手写选中态 |
 | K25 | 开源鸿蒙底栏 | 待补 | 待补 | 开源鸿蒙适配开时键盘区下方的自画底栏：左地球切输入法、右「写」进手写 |
+| K26 | 悬浮键盘 | 待补 | 待补 | 面板切成可拖动的悬浮小窗：顶部 30dp 拖动条（把手 +「拖动移动」+「还原」）+ 工具栏 + 键盘 + 底部 26dp 备用拖动条（居中把手 +「拖动移动」） |
 
 ### 桌面模式（接实体键盘）
 
@@ -150,13 +151,19 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 
 ### 键盘
 
-**工具栏态**：白色圆角卡横在键盘上方，左端品牌 logo（绿底两根竹简）进功能面板，中间是可左右滑动的工具列表（首格「安全粘贴」用系统粘贴安全控件，其后依次表情、切换键盘、语音、符号、剪贴板；翻译与键盘高度可在「定制工具栏」加进来），右端 `⌄` 收起键盘，两侧各一道竖线。下面四行键：
+**工具栏态**：白色圆角卡横在键盘上方，左端品牌 logo（绿底两根竹简）进功能面板，中间是可左右滑动的工具列表（首格「安全粘贴」用系统粘贴安全控件，其后依次表情、切换键盘、语音、符号、剪贴板、悬浮；翻译与键盘高度可在「定制工具栏」加进来），右端 `⌄` 收起键盘，两侧各一道竖线。下面四行键：
 
 - 第一行 `Q…P` 带 1–0 角标（角标在左上，8dp 灰）
 - 第二行 `A…L` 带 `~ ! @ # % “ ” * ?`，左右各内缩 13dp
 - 第三行 `⇧` + `Z…M`（带 `( ) - – : ; /`）+ `⌫`
 - 第四行 `符` `123` `,` 空格（显示「青简」）`。` `中` `⏎`
 - 底部 26dp 条：左地球（切换输入法）、右麦克风（语音），全面屏适配时与手势条同色（原型如此；实际实现见「实现备忘」的底部栏一节——鸿蒙 OS 由系统绘制，开源鸿蒙由壳自画）
+
+**点击热区**：键与键之间的键距、行间与两端的行缩进全部并进按键热区（`KeyCap` 的 `hitL / hitR / hitT / hitB` + `responseRegion`，行容器高度含行间、键面仍贴顶），手指落在缝里也会落到相邻的键上；键面尺寸、圆角、底影与排版一个像素都不变（见「实现备忘」）。
+
+**宽屏左右分离**：面板宽 ≥ 600dp（平板竖屏 800 左右、横屏更宽）时，26 键 / 注音 / 符号键盘每行按 `ceil(n/2)` 拆成左右两段贴屏幕两侧，中间留白；半区宽按「单个键面最宽 56dp」的自然宽度算，再夹进面板（中间至少留 12% 面板宽），宽屏上键面不会被拉成大板。底行的空格左右各一个（原本只落在一半时，给另一半补一个同样的空格键）。固定宽的功能键（`⌫`、`⏎`、`⇧`、`符`、`中`）按字母键与手机键宽的比例等比放大（最多 1.7 倍），不会出现宽屏上只有功能键还是手机尺寸、显得特别小。右半区固定宽键排不满时贴右对齐。九宫格与数字九宫格没有分离形态：只有面板足够宽、限宽 480dp 后**仍不超过面板一半宽**（面板宽 ≥ 960dp，即留白 ≥ 键盘区）时，才限宽 480dp 靠边显示并开启留白侧双击换边与「双击切到右边 / 左边」提示（`boardW()`：`capped*2 <= panelW` 取 480，否则直接铺满面板）；**否则直接全屏铺满面板**（手机横屏 801vp 时 480 已占 60% > 50%，换边没意义，不再白留 321vp 空白、不给提示与手势）。**九键宽度平均分配**（2026-12-18 改）：整个键盘宽度平分成 5 列——左标点列、3×3 三列、右功能列同宽 `colW = (boardW − 2·BOARD_PAD − 4·GAP) / 5`（5 列之间 4 个 GAP）；底行按份额分宽（`bottomShare`）：**空格 2 份、123 与 中/英 各 0.75 份，符 / ⏎ 各 1 份**（数字键盘底行对应 返回 / 0 取 0.75 份），`bottomWidths` 按总份额 5.5 平分底行可用宽度（`Row({ space: GAP })`），面板 801vp 时约 符 141.6 / 123 106.2 / 空格 283.3 / 中 106.2 / ⏎ 141.6vp。原固定列宽（左 46 / 右 56 + 底行固定宽键 + 弹性空格）在全宽时会出现中间 3 列 214vp、左右 61/75vp 的失衡，已废弃。
+
+**悬浮键盘**：工具栏「悬浮」（`ALL_TOOLS` 末尾，开着时图标亮品牌色）把面板切成悬浮态小窗（宽 = 屏宽 86%，上限 560dp），面板最上方多一条 30dp 拖动条：按住拖到屏幕任意位置（夹在屏内），右侧「还原」回底部固定键盘；位置落盘，下次进悬浮键盘回原处。面板最下方还有一条 26dp 备用拖动条（居中把手 +「拖动移动」，同样可拖）：悬浮窗拖到屏幕顶端时顶部拖动条会落进状态栏/通知栏区域摸不到，用底部这条仍能把窗口拖回来。**开源鸿蒙适配开着时底部拖动区直接并进 `OhosBottomBar`**：底栏中间的空白位在悬浮态显示居中把手 +「拖动移动」并可拖，左右地球 / 写按钮照常可点，不再另加 26dp 拖动条、面板不额外增高（`floatBottomBarVp()` 与 `keyboardAreaVp` 在 `fit` 开时都不计 `FLOAT_BOTTOM_BAR_VP`）；关着时才单挂底部 `FloatBar({ bottom: true })`。两条拖动条都从面板加高、键区扣高（`FLOAT_BAR_VP` / 仅 `!fit` 时的 `FLOAT_BOTTOM_BAR_VP`）。悬浮窗口本身已收窄，不再做左右分离。
 
 **候选态**：工具栏整条换成候选条——第一行小字拼音 + 光标，第二行候选横滑，首选套 `accent` 浅底、其余无底；右端 `⌄` 进候选展开。云词带云标、生词译文用 `fresh` 橙。条底色取渲染器按当前主题算出的 `surface`（`StripMeta.background`），与键盘区一致；键盘色板也按用户选的主题推，不再固定青简绿。
 
@@ -200,7 +207,7 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 
 **输入**：中文输入方案 5 个键帽 chip（当前项品牌描边 + 浅底）；脚注「英文都用全键盘。」；拼音组：模糊音 + 三个带说明的开关（拼音纠错、分次选词先不上屏、上屏后联想）。
 
-**键盘**：尺寸组（键盘高度滑块 + 百分比、开源鸿蒙适配、左下角、右下角）+ 两条脚注；按键组（按键震动 关/轻/标准/重、键面字号 小/标准/大/特大、按键气泡、布局）。
+**键盘**：尺寸组（键盘高度滑块 + 百分比、开源鸿蒙适配、左下角、右下角）+ 两条脚注；实体键盘组（监听物理键盘：2in1 缺省开、手机与平板缺省关）；按键组（按键震动 关/轻/标准/重、键面字号 小/标准/大/特大、按键气泡、布局）。
 
 **外观**：顶部活预览（候选条 + 无字键帽的小键盘）→ 深浅色分段 → 脚注 → 主题两列网格（每格是缩小的活预览 + 名称，当前项品牌描边）→ 候选字号分段。
 
@@ -217,6 +224,8 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 ## 桌面模式（接实体键盘）
 
 插入实体键盘（2in1、平板键盘壳、蓝牙键盘）后，输入形态整体切换：
+
+0. **先看「监听物理键盘」开关**（A4 键盘页，`ImePrefs.physKeys()`）：2in1 缺省开，手机与平板缺省关。关掉时按键事件一律冒泡给应用、面板按没接键盘处理（软键盘照常弹），下面的桌面形态不生效。
 
 1. **软键盘收起**：`SOFT_KEYBOARD` Panel 隐藏，不再占屏幕下半。
 2. **候选窗贴光标浮出**：在光标下方（下方放不下则上方）浮出桌面式候选窗，**不抢焦点**、不改变输入框高度；用独立浮层（`overlay` / 子窗）承载，位置每次取光标矩形。
@@ -265,8 +274,13 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 `inputmethod/pages/Index.ets` 是唯一入口：读 `ImeState.MODE` 决定挂哪个子组件，组字时用候选条替换工具栏，面板各自带表头。状态全部在 AppStorage，子组件用 `@StorageLink` 订阅，动作统一走 `ImeSession`。
 
 - **键宽不许交给 layoutWeight。** `data/KeyLayout.ets` 只描述比例（弹性键 weight、功能键固定 width），键盘组件按面板宽度算出每键像素再传给 `KeyCap`。首版把宽度写成 `.layoutWeight(1)` 且宽高留 `undefined`，整排被内容撑宽，删除键和回车键直接掉到屏幕外（真机复现过）。
-- **面板尺寸从 `PanelController` 来，不要用 `onAreaChange`。** 软键盘面板里 `onAreaChange` 不回调（首版靠它量宽，键盘一直用兜底 360dp，362dp 的面板上右侧多出 13dp 空白）；现在 `PanelController.syncPanelSize()` 把 `dWidthPx / density` 写进 `ImeState.PANEL_W`，面板高度按 `PANEL_BASE_VP × 缩放` 写 `PANEL_H`，键盘组件 `@StorageProp` 读它算键宽键高。面板一改尺寸就重写，键盘随之重排。
-- **键高按面板高度平分。** 四行平分 `PANEL_H - 57`（顶部工具栏 / 提示条），进「键盘高度」再多减 56dp 的把手条；缩放时 `applyKeyboardScale()` 先写状态再 `panel.resize()`，避免中间帧用旧高度把九宫格撑出屏幕。
+- **点击热区按格子算，键面不动（2026-12-17）。** 旧版键距留给 `Row` 的 `space`、行间留给 `margin`、行缩进留给 `padding`，这些区域没有节点接事件，真机上就是「点了没反应」。现在 `layoutRows()`（`data/KeyLayout.ets`）按面板宽算出每行的键面宽与键面左边缘，`KeyboardBoard`（26 键 / 注音 / 符号键盘共用）把行容器高度改成「键面高 + 行间」、键面贴顶，并把键距一半、行间整格、两端缩进（板边距 + 行缩进）经 `KeyCap` 的 `hitL / hitR / hitT / hitB` 用 `responseRegion` 外扩——外扩区域始终在父容器框内，键面位置、尺寸、圆角、底影都不变。九宫格的 3×3 行、左右列与底行同样处理（底行贴底、热区向上吃掉行间）。
+- **宽屏分离与悬浮键盘（2026-12-17）。** `ImeState.KB_FLOAT`（存盘 `kbFloat`）为真时面板是悬浮态：`PanelController` 建窗（先用固定态，再 `changeFlag(FLG_FLOATING)`，设备不接受时退回固定）后按 `panelWidthPx()`（屏宽 86%，夹 300–560vp）重设尺寸、高度加 `FLOAT_BAR_VP`；`FloatBar`（`bottom: true` 时是底部备用条）用触摸点的屏幕坐标（`TouchObject.displayX / displayY`，单位 vp）算位移——窗口跟着手指走，窗口坐标与手势累计位移都会自我抵消——拖动中只 `moveFloatTo`，松手 `commitFloatPos` 把 `floatPos` 落盘。`panelWidthPx()` 是同步面板尺寸的唯一入口（`PANEL_W` 写它）。宽屏分离在 `layoutRows` 里：面板宽 ≥ `SPLIT_MIN_W`（600vp）且不在悬浮态时，每行拆两段（左段贴左、右段贴右、右段固定宽键贴右对齐），半区宽 = min(自然宽度, (面板宽 − 中间留白下限)/2)，悬浮态强制不分离；拆行时若空格只落在一半，给另一半补一个同样的空格键；`makeSegment` 里按字母键单元与手机键宽（30vp）的比值放大固定宽键（`rowWidthsScaled`，最多 1.7 倍），宽屏上删除 / 回车 / shift 这些键跟着变大。键盘的 `PANEL_W / PANEL_H / MODE / CHINESE / FULL_WIDTH / KB_FLOAT` 全部由 `KeyboardBoard` 用 `@StorageProp` 订阅自己重算——普通变量不随父组件更新同步，尺寸一变键面会停在旧宽高上；`ForEach` 的复用键也带上尺寸与开关，否则已有项不会重建。
+- **布局宽高以 UI 实际监听为准，请求值只作首帧占位（2026-12-18 改）。** 数据流是严格单向的：`display.on('change')` / `onConfigurationUpdate` → `PanelController.onDisplayChange()` 先 `refreshDisplay()` 重读屏幕实际尺寸 → `panel.resize()`（目标宽高按当前屏幕实际尺寸算）→ 系统回传 `Panel.on('sizeChange')` 与 UI 根容器 `onAreaChange`（`inputmethod/pages/Index.ets` 最外层 Column）→ `reportUiArea()` 写 `PANEL_W / PANEL_H` → 键盘组件重排。**UI 事件是终点，绝不回写 resize**：`applyKeyboardScale()` 只 resize、不再把请求尺寸写进 AppStorage，避免「设置值→UI→再 resize」的循环依赖和把手越滑越抖。`seedPanelSize()` 只在首帧 / 屏幕方向刚变化时用请求值兜底（此时清 `panelMeasured`），UI 回报过真实尺寸后请求值不再覆盖——横竖屏切换、系统压缩面板高度时才不会按请求值排版导致底栏被挤到输入区。同值（差 < 0.5vp）不写，拖动把手每帧 `onAreaChange` 不引起无谓刷新。`display.on('change')` 的回调不按 displayId 过滤（个别机型横竖屏切回的 id 与缓存不一致，严过滤会漏掉整次变化）。
+- **键盘高度按当前屏幕高度的百分比算，封顶 70%（2026-12-18 改）。** `panelHeightPx()` = 屏高(vp) × `KEYBOARD_BASE_RATE`(0.38，对齐原型 272vp@712vp) × 用户设置百分比(0.8–1.3) + 固定附加条（开源鸿蒙底栏 / 高度把手 / 悬浮拖动条，不缩放）；贴底键盘高度不得超过当前屏高的 70%（`KEYBOARD_MAX_RATE`），超出截断，悬浮窗不贴底不受此限。与参考工程 `inputMethod-ohos` 的 `dHeight × keyHeightRate` 同款——横竖屏、折叠展开后屏高变了键盘按比例自动缩放，不再是固定 272vp 乘百分比。
+- **键高按面板高度平分。** 四行平分 `keyboardAreaVp(PANEL_H)`（顶部工具栏 / 提示条 / 底栏都从实测 `PANEL_H` 里扣），进「键盘高度」再多减 56dp 的把手条；缩放时 `applyKeyboardScale()` 先重读屏幕实际尺寸再 `panel.resize()`，真实高度由 UI 事件回传，不用请求值抢占中间帧。九宫格底行不再固定 50vp，而是和上面三行一起等比分配：`bottomH = (可用高度 − 2·GAP − BOTTOM_GAP) / 4`，上区三行同高（基准态≈50vp 与旧值一致，横屏 148vp 时四行各 34vp，比例均衡）；上区高度严格 = 可用高度 − 按比例分到的底行 − 行距，不再 `Math.max(120, …)` 硬撑（否则内容总高超出容器、底行被压到导航条下）；`KEYBOARD_MIN_CONTENT_VP` 提到 224vp，横屏 360vp 屏高下正好把 70% 额度用满。
+- **底部导航条区域就归「开源鸿蒙适配」开关管（2026-12-18 改）。** 不再另留导航条空带（`NAV_INSET_VP` / `NAV_BAR_VP` 已删；真机上 `getSystemPanelCurrentInsets()` 在手势导航下恒返回 0，也不可靠）。开关开着：`panelHeightPx` 加 `OHOS_BAR_VP`(34vp)、`keyboardAreaVp` 扣同高，自画 `OhosBottomBar` 贴底占住底部区域——地球 / 写按钮在左右两角（x 16~112 / 1490~1586），系统手势条窗口 `[240,664][1122,56]` 只叠在底栏中间空段上，二者不冲突。开关关着：不加高、不扣高、不画底栏，键盘直接铺到面板底（系统手势条叠在底部是系统行为）。`Index.ets` 键区 Stack 保持 `Alignment.Top`（避免内容往下沉）。悬浮键盘不贴底，不涉及此块。
+- **九宫格双击切边只在抬手时做，且仅键盘区 ≤ 50% 面板宽时开启（2026-12-18 改）。** 宽屏留白区双击换边的 `onTouch` 只在留白 Cell 上；按下时记屏幕绝对 `displayX`，`Up` 时若按下/抬起都在同一块留白内（位移 < 56vp）才算一次点击、两次才切边；且只有 `canSwitchSide()`（`blankW() > 0 && blankW() >= boardW()`，即键盘区不超过面板一半宽）才渲染留白 Cell；**键盘区超过 50% 宽时 `boardW()` 直接返回 `panelW` 铺满全屏**，提示、留白与手势都不存在。旧版在 `Down` 就切边，键盘瞬间挪到手指下方，同一次触摸的 `Up` 落到输入区按键上误触——横屏留白很宽时尤其明显。用 `displayX` 而非组件局部 `x`，避免切边换侧后局部坐标跳变判错。
 - **底部栏不画（鸿蒙 OS）。** 系统在软键盘面板下方自带切换输入法 / 收起的栏，壳里不再画地球与麦克风，面板高度也就按 272dp 收。**开源鸿蒙适配（原「全面屏适配」，2026-11-28 改名）**：开源鸿蒙没有这条系统栏——开关打开时（开源鸿蒙设备缺省开、鸿蒙 OS 缺省关，按 `deviceInfo.osFullName` 判断）壳自画一条 34vp 底栏（`OhosBottomBar`）：左侧地球弹系统的输入法列表（`InputMethodListDialog`，参考 inputMethod-ohos 工具栏；功能面板宫格「切换输入法」同款），右侧「写」进出手写面板；**底栏是全局的**——面板入口页把内容层包进 `layoutWeight(1)` 的容器（覆盖面板都是 `height('100%)`，不包底栏会被挤出面板），按钮 48×32vp 贴边放，免得被面板圆角裁掉。面板总高加 34vp（`PanelController.panelHeightPx`），键盘四行扣掉同高（`keyboardAreaVp`）。
 - **图标用 `Glyph`，定高时外面套 `Stack`。** `SymbolGlyph` 没有 `textAlign`，固定宽里没法居中；统一用 `SymbolSpan` 套 `Text` 画 `sys.symbol.*`。但给 `Glyph` 直接加 `.height(40)` 时 `Text` 会贴顶（工具栏图标整体偏上 10dp），要在外面套 `Stack({ alignContent: Alignment.Center })` 再定宽高。符号名要能在 SDK 资源表里查到（如 `arrow_up_and_down_square_portrait`、`slider_horizontal_2`、`globe_and_keyboard`），写别名会在编译期报 Unknown resource。
 - **提示条要能退出。** 语音 / 翻译未配置提示条（K19/K20）除整条可点去设置外，右侧有 × 回上一键盘形态；在键盘上直接打字（字母、数字、标点、空格、退格、回车、分词、大写）也会先 `exitNotice()` 再处理按键，避免提示条把键盘锁在一个出不去的形态里。
@@ -274,7 +288,8 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
 - **九宫格左右列同宽、左列可滑、123 进数字九宫格。** 左标点列与右功能列都是 44dp（左列原先 30dp，比右列窄一截）；左列是一列可上下滑的列表（九宫格 7 个标点 `,。?!、：…`，数字键盘 12 个符号），底行「符」也按 44dp 宽，与左列左对齐、同宽。「123」不再进符号面板的数字页，而是切到 `MODE_NUMBER`：左列换成可上下滑的符号列（`% / - + = * , : ( ) # $`），中间 1–9，右列 删除 / `.` / `@`，底行 符 / 返回 / 0 / 空格 / ⏎——键位对齐安卓 `KeyboardLayout.numbers()`。
 - **中英切换记形态。** 切英文时统一用 26 键并把当前中文形态记进 `ZH_MODE`，切回中文回到它：九宫格方案的用户按「中」还是回九宫格，不会被丢到 26 键。
 - **删除键长按连删。** `model/KeyRepeat.ets`：按住 420ms 起连发、55ms 一次，抬手不补发。键帽同时在 `TouchType.Move` 里判位移，超过 20dp 当作滑动手势、这次按键作废——否则从键上起手滑数字键盘左列会顺手上屏一个符号（左列键传 `cursorDrag: false`，滑动留给列滚动）。
-- **直接滑动挪光标，长按再滑动才选气泡。** `KeyCap` 的 `TouchType.Move`：长按到点（350ms）之前挪过 12vp 就进光标移动状态——按起手方向锁横轴或竖轴，每过 12vp（横）／18vp（竖）调一次 `ImeSession.moveCursor`（`InputClient.moveCursor`：1 上 / 2 下 / 3 左 / 4 右），这次按键与长按气泡都作废；长按气泡弹出后再滑才是选气泡里的字符。组字中不挪光标（`ImeSession.moveCursor` 里挡掉，拼音里的光标靠点拼音行挪）。原先的「按住横滑选字」（气泡字符跟着手指换、抬手上屏手指下的键）已按真机反馈去掉。
+- **空格长按 350ms 进语音（2026-12-17，M6 收尾）。** `KeyCap` 的空格键（所有底行空格都走它）按下起一个 350ms 定时器（同长按气泡的 `LONG_PRESS_MS`），到点 `KeyFeedback.hold()`（只震不响）+ `ImeSession.openVoice()`——配好识别服务进语音面板，没配走 K19 提示条；`voiceHeld` 记下这次长按，抬手不再上屏空格。到点之前滑走（挪光标）会取消定时器，两个手势不冲突（鸿蒙挪光标是键上直接滑动，不需要长按）；组句中长按同样进语音，说完 commitVoiceText 走引擎替换组句。设计文档 voice-and-swipe.md 的「按住说话、滑到撤回/发送块松手」完整交互未做，进的是现有语音面板的简化模型。
+- **直接滑动挪光标，上滑输入备选字符，长按再滑动才选气泡（2026-12-18）。** `KeyCap` 的 `TouchType.Move`：在键上往上一划（约 ±50° 扇形内、向上过 18vp）就是上滑输入——抬手经 `ImeSession.inputChoice` 上屏键面角标 / 顶部提示的备选字符（首排字母出数字，如 u→7；二三排字母出符号，如 v→`_`），不出键本身也不算挪光标；扇形内一挪就撤掉等着的长按定时器，够 18vp 时按键气泡改显备选字符，偏出扇形（横着走、往下、拐弯）这一笔上滑作废、落回挪光标判定（`flickChar()` 取 `hint` 优先、否则 `sub`，两者都空的键不做上滑输入）。另：`ROW3_HINTS` 的 v 原误写为 `–`（en dash），改为 `_`，与安卓 `BOTTOM_HINTS = "()-_:;/"` 一致。其余手势不变：长按到点（350ms）之前挪过 12vp 就进光标移动状态——按起手方向锁横轴或竖轴，每过 12vp（横）／18vp（竖）调一次 `ImeSession.moveCursor`（`InputClient.moveCursor`：1 上 / 2 下 / 3 左 / 4 右），这次按键与长按气泡都作废；长按气泡弹出后再滑才是选气泡里的字符。组字中不挪光标（`ImeSession.moveCursor` 里挡掉，拼音里的光标靠点拼音行挪）。原先的「按住横滑选字」（气泡字符跟着手指换、抬手上屏手指下的键）已按真机反馈去掉。
 - **符号面板跟 Core 同源。** 分类与条目来自 `crates/qingjian-core/data/panel/catalog.tsv`（`tools/corpus/symbol_panel.py` 生成），原样拷一份到 `entry/src/main/resources/rawfile/panel/catalog.tsv`，`data/SymbolData.ets` 首次打开面板读一次并按行序分组（24 类、5297 项），读不到时退回内置兜底。网格每屏 4 行、上下滑看更多，底部分类条左右滑。
 - **返回目标只认键盘。** `ImeSession.setMode` 只在进出 26 键 / 九宫格时更新 `PREV_MODE`，面板返回不会落到另一个面板上；从功能面板进「键盘高度」，完成后回键盘。
 - **预览页。** `pages/PanelPreview.ets` 不接框架，直接按 272dp 挂各形态，真机截图校对布局用（`main_pages.json` 已注册，应用入口仍是设置首页 `pages/Index`）。
@@ -288,6 +303,7 @@ K1–K20 已有 ArkTS 实现（`apps/ohos/entry/src/main/ets/inputmethod/`），
   ③ 入口页原来订阅整份候选数组（每键换新实例 → 整页含键盘每键重建一遍），改订阅新的布尔 `ImeState.HAS_CANDIDATES`；`CandidateBar` 的完整候选（长按气泡用）也从 `@StorageLink` 改成按需读 `AppStorage`。
   ④ `PanelController.fullAccess()` 的 `getSecurityMode()` 是跨进程调用，按键反馈每键查一次——改成 `onCreate` / `inputStart` 时查一次缓存。
 - **OpenHarmony 输入框架的方向词与直觉相反（2026-11-28 真机反馈七）。** `InputClient` 的 `deleteForward` 删**光标前**的文本、`getForward` 取**光标前**的文本，`deleteBackward` / `getBackward` 是**光标后**（见 OpenHarmony 4.0 changelog 对 `deleteForwardSync` 等同步接口的说明；`moveCursor` 的 3 = CURSOR_LEFT 正常）。`ImeSession.backspace` 组句外删字走 `deleteForward(1)` 是对的；成对符号补对后的退格（`deletePairIfMatching`）与右半边跳过（`skipCloser`）最初按「Forward = 光标后」写反了，已按官方语义纠正。
+- **物理键盘按键链路（2026-12-17，M7.1）。** `PanelController` 挂 `KeyboardDelegate.on('keyEvent')`（true 消费 / false 冒泡），映射与执行在 `model/PhysicalKeys.ets`，键 → 动作对照表见 docs/plan/ohos-core.md M7.1；动作全走 `ImeSession`，软键盘候选条照常刷。方向键 / 翻页 / Delete 暂放行，M7.2 候选窗浮层就绪后接高亮移动与翻页；Shift 单击切中英，字母大小写看物理 `shiftKey / capsLock`，不碰软键盘大写键。**桌面形态**（`model/PhysicalDevice.ets` 检测实体键盘，状态在 `ImeState.PHYS_KB`）：接上软键盘不弹（`keyboardShow` 跳过）、插上时收起、拔掉有会话才弹回；面板窗口保留不销毁。
 
 ## 与已有文档的关系
 

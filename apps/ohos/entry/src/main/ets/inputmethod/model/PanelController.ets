@@ -3,25 +3,114 @@
  * 框架接口用法对齐 docs/design/harmony-ui.md「与 Rust 帧的对接」与参考工程
  * inputMethod-ohos 的 KeyboardController。
  */
-import { display } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { InputMethodSubtype, inputMethodEngine, InputMethodExtensionContext } from '@kit.IMEKit';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { ImeState, OHOS_BAR_VP } from './ImeState';
+import { KeyEvent } from '@kit.InputKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { ImeState, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, OHOS_BAR_VP } from './ImeState';
+import { ImePrefs } from './ImePrefs';
 import { Palette } from './Palette';
+import { PhysicalKeys } from './PhysicalKeys';
+import { PhysicalDevice } from './PhysicalDevice';
 
-/** 软键盘面板基础总高（vp）：工具栏 + 四行键；切输入法与收起的底栏由系统绘制 */
-const PANEL_BASE_VP: number = 272;
+/** 100% 档键盘内容高度占「当前屏幕高度」的比例：按屏高算，横竖屏/折叠展开自动缩放。
+ *  基准取 0.38（约对齐原型 272vp@712vp 屏高）；用户设置的百分比(0.8–1.3)再乘上去。 */
+const KEYBOARD_BASE_RATE: number = 0.38;
+/** 键盘内容区（顶栏 + 四行键）的可用下限（vp）：横屏屏高很小，按比例算会把键盘压到
+ *  每行十几 vp 完全没法用。横屏 360vp 屏高 × 70% 上限 − 28vp 导航条避让 = 224vp，
+ *  取下限 224 正好把 70% 额度用满，键区约 154vp（四行各 ~28vp）。 */
+const KEYBOARD_MIN_CONTENT_VP: number = 224;
+
+/** 键盘高度硬上限：不超过当前屏幕高度的 70%，超出部分不生效（贴底固定键盘） */
+const KEYBOARD_MAX_RATE: number = 0.70;
+
+/** 桌面候选窗浮层（M7.2）起手尺寸（vp）：位图没出来时先把窗立起来，位图到了再贴尺寸 */
+const DESKTOP_DEFAULT_W_VP: number = 320;
+const DESKTOP_DEFAULT_H_VP: number = 224;
+/** 浮层离光标与屏幕边的留白（vp） */
+const DESKTOP_MARGIN_VP: number = 8;
+
+/** 桌面常驻状态栏（独立 STATUS_BAR 面板）尺寸（vp）与离屏幕右下角的留白 */
+const STATUS_W_VP: number = 150;
+const STATUS_H_VP: number = 40;
+const STATUS_MARGIN_VP: number = 12;
+
+/** 悬浮键盘窗口宽（vp）：占屏宽的比例、最大与最小；离屏幕底部的默认留白 */
+const FLOAT_WIDTH_RATIO: number = 0.86;
+const FLOAT_MAX_W_VP: number = 560;
+const FLOAT_MIN_W_VP: number = 300;
+const FLOAT_MARGIN_VP: number = 8;
+const FLOAT_BOTTOM_VP: number = 64;
 
 export class PanelController {
   private static mContext: InputMethodExtensionContext | undefined = undefined;
   private static panel: inputMethodEngine.Panel | undefined = undefined;
+  /** 桌面常驻状态栏面板（独立 STATUS_BAR 类型，与软键盘面板并存） */
+  private static statusPanel: inputMethodEngine.Panel | undefined = undefined;
+  private static statusPanelShow: boolean = false;
+  /** 状态栏「本意是显示」：show / hide 都是异步回调，statusPanelShow 只算确认，不能当去重判据
+   *  ——show 还没回调时它仍是 false，会话已解绑的那次收起会被跳过，状态栏就一直挂着 */
+  private static statusWanted: boolean = false;
+  /** 状态栏 show 已发出、还没被回调确认：同一次显示别重复 moveTo + show */
+  private static statusShowing: boolean = false;
+  /** 收起后的确认计时器：仍本意要收就再 hide 一次（防解绑瞬间的 hide 被系统吞掉） */
+  private static statusHideTimer: number = -1;
+  /** 状态栏当前落点（px）：拖动基准从这里读，比读存盘值准（存盘可能早于 clamp） */
+  private static statusX: number = 0;
+  private static statusY: number = 0;
   private static textInputClient: inputMethodEngine.InputClient | undefined = undefined;
   private static kbController: inputMethodEngine.KeyboardController | undefined = undefined;
   private static delegate: inputMethodEngine.KeyboardDelegate = inputMethodEngine.getKeyboardDelegate();
   private static panelShow: boolean = false;
 
   public static dWidthPx: number = 1080;
+  /** 屏幕高度（px）：面板请求高度按它封顶，横屏屏高小，过高会被系统压缩导致布局溢出 */
+  public static dHeightPx: number = 1920;
   public static densityDPI: number = 480;
+  /** 默认屏 id：display 的 change 事件外接屏也会发，只响应默认屏 */
+  private static defaultDisplayId: number = -1;
+  /** display 变化回调（SDK 签名 Callback<number>：参数是变化的 displayId，这里不用） */
+  private static displayChangeCallback: ((displayId: number) => void) | undefined = undefined;
+  /** 面板真实尺寸回调（SDK 要求 off 时传同一个引用） */
+  private static panelSizeCallback: inputMethodEngine.SizeChangeCallback | undefined = undefined;
+  /** 是否已量到面板真实尺寸（UI 根容器 onAreaChange / 面板 sizeChange）。
+   *  量到之后布局只认真实尺寸，请求值不再覆盖——否则拖动把手时请求值与真实值来回写，
+    *  会把底栏挤进输入区、滑动条越滑越抖。 */
+  private static panelMeasured: boolean = false;
+
+  /** 桌面候选窗形态（M7.2）：面板切成候选窗浮层，跟着光标走 */
+  private static desktopMode: boolean = false;
+  /** 用户从状态栏主动唤起软键盘后为真：物理键盘还连着，此时要屏蔽 keyboardShow / 插拔
+   *  引起的桌面重入，让软键盘留住；拔键盘或新会话时清除 */
+  private static softKeyboardPinned: boolean = false;
+  /** 从状态栏切虚拟键盘的过渡中：changeFlag 与 resize 会捎回一条过期的 hide / keyboardHide，
+   *  这期间忽略它们——否则刚显示出来的键盘会被立刻收掉（点第一次没反应、再点一次才出来） */
+  private static softShowInFlight: boolean = false;
+  /** 已贴到面板上的浮层尺寸（px）：位图尺寸没变就不重复 resize（窗口尺寸一轮查询内不变） */
+  private static desktopW: number = 0;
+  private static desktopH: number = 0;
+  /** 桌面候选窗的光标位置（px，cursorContextChange）：x = 光标顶部 x，y = 光标底部 y */
+  private static cursorX: number = 0;
+  private static cursorY: number = 0;
+  private static cursorHeight: number = 0;
+  /** 桌面候选窗自己收起时不当作键盘收起：组句上文不断（hide 回调的 resetHook 跳过一次） */
+  private static desktopHideGuard: boolean = false;
+  /** 桌面候选窗「期望」显隐（有组字或候选才显示）。show/hide 是异步的，
+   *  用这个做真源而不是 panelShow（回调才更新），避免「显示后立刻清空」时回调竞态 */
+  private static desktopWanted: boolean = false;
+
+  /** PanelFlag 数值（26.0.0 SDK）：FLG_FIXED=0、FLG_FLOATING=1、FLAG_CANDIDATE=2（since 15，
+   *  候选窗样式，显隐完全由输入法控制，参考工程建面板传的就是它） */
+  private static readonly FLAG_FIXED: number = 0;
+  private static readonly FLAG_FLOATING: number = 1;
+  private static readonly FLAG_CANDIDATE: number = 2;
+
+  /** 悬浮键盘（档 3）：面板切成悬浮态、收窄成可拖动的窗口；位置存屏幕 px */
+  private static floating: boolean = false;
+  private static floatX: number = 0;
+  private static floatY: number = 0;
+  /** 悬浮窗口是否已经落过点：显示回调里按它补一次 moveTo（系统可能把窗口挪回默认位置） */
+  private static floatPlaced: boolean = false;
 
   /** inputStop 时由 ImeSession 注册的复位回调，避免 model 层相互 import */
   public static resetHook: (() => void) | undefined = undefined;
@@ -32,11 +121,117 @@ export class PanelController {
     return vp * (PanelController.densityDPI / 160);
   }
 
-  /** 面板实际尺寸写回 AppStorage（vp）：键盘按它算键宽键高 */
-  private static syncPanelSize(): void {
+  /**
+   * 重读屏幕「实际」尺寸（px / density）——所有 resize 动作都必须先过这里，
+   * 目标宽高以当前屏幕实际尺寸为准，而不是用可能陈旧的缓存。
+   * 返回宽高/密度是否真的变了（没变就不必 resize/重排）。
+   */
+  private static refreshDisplay(): boolean {
+    try {
+      const dis = display.getDefaultDisplaySync();
+      const changed = dis.width !== PanelController.dWidthPx
+        || dis.height !== PanelController.dHeightPx
+        || dis.densityDPI !== PanelController.densityDPI;
+      PanelController.dWidthPx = dis.width;
+      PanelController.dHeightPx = dis.height;
+      PanelController.densityDPI = dis.densityDPI;
+      PanelController.defaultDisplayId = dis.id;
+      return changed;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * 请求尺寸下发前，给 AppStorage 一个「请求值」占位，让首帧键盘不至于用默认宽度排版。
+   * 注意：只有当 UI 还没回报真实尺寸时才写；一旦 onAreaChange / sizeChange 回报过真实
+   * 尺寸（panelMeasured=true），这里的请求值绝不能再覆盖——布局必须以 UI 实际量到的
+   * 宽高为准（横竖屏切换、系统压缩面板高度时请求值和真实值会不同，覆盖就显示异常）。
+   */
+  private static seedPanelSize(): void {
+    if (PanelController.panelMeasured) {
+      return;
+    }
     const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
-    AppStorage.setOrCreate(ImeState.PANEL_W, PanelController.dWidthPx / density);
+    AppStorage.setOrCreate(ImeState.PANEL_W, PanelController.panelWidthPx() / density);
     AppStorage.setOrCreate(ImeState.PANEL_H, PanelController.panelHeightPx() / density);
+  }
+
+  /**
+   * UI 根容器 onAreaChange 报上来的真实尺寸（vp）——布局的唯一真源。
+   * 键盘组件读的 PANEL_W/PANEL_H 一律以它为准，请求值只作首帧占位。
+   * 同值不写：拖动把手时 onAreaChange 每帧回调，去重避免无谓刷新引起抖动。
+   */
+  public static reportUiArea(widthVp: number, heightVp: number): void {
+    if (!Number.isFinite(widthVp) || !Number.isFinite(heightVp) || widthVp <= 0 || heightVp <= 0) {
+      return;
+    }
+    PanelController.panelMeasured = true;
+    const oldW = AppStorage.get<number>(ImeState.PANEL_W) ?? 0;
+    const oldH = AppStorage.get<number>(ImeState.PANEL_H) ?? 0;
+    if (Math.abs(oldW - widthVp) < 0.5 && Math.abs(oldH - heightVp) < 0.5) {
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.PANEL_W, widthVp);
+    AppStorage.setOrCreate(ImeState.PANEL_H, heightVp);
+  }
+
+  /**
+   * 面板真实尺寸回来时以它为准（Panel.on('sizeChange')，API 12+）。
+   * 我们 resize 的是「请求值」，系统可能压缩：横屏屏高小时尤其明显。
+   * 键盘若按请求值排版，实际可见区域更矮，底栏就会被挤到按键区上。
+   * 这里只写状态、不再 resize，避免和系统来回互相触发。
+   */
+  private static onPanelSizeChange(size: window.Size): void {
+    if (PanelController.desktopMode || size === undefined || size.width <= 0 || size.height <= 0) {
+      return;
+    }
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    // 统一走 reportUiArea：与 UI 根容器 onAreaChange 共用同一条去重/写盘路径，
+    // 并标记已量到真实尺寸，之后请求值不再覆盖 UI 实测宽高。
+    PanelController.reportUiArea(size.width / density, size.height / density);
+  }
+
+  /**
+   * 屏幕尺寸/方向变了（横竖屏切换、折叠屏展开）：重读 display，重排整个面板。
+   * 横竖屏切换后宽高交换，若不重读：PANEL_W 停在旧值→宽屏键盘按窄屏排版显示异常；
+   * PANEL_H 停在旧值→横屏窄高度里按竖屏高度排版、底栏被挤到输入区。
+   * 面板尺寸不在软键盘里走 onAreaChange（不回调），只在这里 + 建窗/inputStart 时同步。
+   */
+  public static onDisplayChange(): void {
+    // 横竖屏切换有传播延迟，尺寸没真正变化就别折腾面板（避免无谓 resize/重排）
+    if (!PanelController.refreshDisplay()) {
+      return;
+    }
+    if (PanelController.desktopMode) {
+      // 桌面候选窗：浮层尺寸跟位图，位置重新贴光标（屏幕边界 clamp 用新屏宽）
+      PanelController.moveDesktop();
+      PanelController.syncStatusBar();
+      return;
+    }
+    // 屏幕真的变了（横竖屏/折叠）：清掉旧方向的测量标记，允许用「按新屏幕实际尺寸算出的」
+    // 请求值兜底排版；新方向的 onAreaChange / sizeChange 回来后再覆盖为 UI 实测值。
+    // 不清的话，某些不回调 onAreaChange 的机型 PANEL_W/H 会永远停在旧方向尺寸。
+    PanelController.panelMeasured = false;
+    // 固定键盘 resize 到新屏宽/受屏高约束的高度；悬浮窗宽度按屏宽重算后也要重新落点
+    const panel = PanelController.panel;
+    if (panel === undefined) {
+      PanelController.seedPanelSize();
+      return;
+    }
+    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx()).then((): void => {
+      PanelController.seedPanelSize();
+      if (PanelController.floating) {
+        const pos = PanelController.floatPlaced
+          ? PanelController.floatPos() : PanelController.floatDefaultPos();
+        PanelController.moveFloatTo(pos[0], pos[1]);
+      }
+    }).catch((): void => {
+      // resize 没被接受：状态仍按新尺寸排版，下次 inputStart 再试
+      PanelController.seedPanelSize();
+    });
+    // 状态栏在屏幕右下角：横竖屏切换后按新屏宽/高重新落点
+    PanelController.syncStatusBar();
   }
 
   /** 键盘高度调节时顶部多出一条把手与提示 */
@@ -44,26 +239,76 @@ export class PanelController {
     return AppStorage.get<string>(ImeState.MODE) === ImeState.MODE_RESIZE ? 56 : 0;
   }
 
-  /** 面板目标高度（px）：基础高度（含调节条与开源鸿蒙底栏）乘上键盘高度缩放 */
+  /** 悬浮键盘拖动条的高度（vp）：悬浮态下多出来的那一条 */
+  private static floatBarVp(): number {
+    return PanelController.floating ? FLOAT_BAR_VP : 0;
+  }
+
+  /** 悬浮键盘底部备用拖动条的高度（vp）：顶部拖动条被通知栏挡住时的备用入口。
+   *  开源鸿蒙适配开着时底部拖动区并进 OhosBottomBar（中间空白位就地拖），不再另加高。 */
+  private static floatBottomBarVp(): number {
+    if (!PanelController.floating) {
+      return 0;
+    }
+    const fit = AppStorage.get<boolean>(ImeState.FULL_FIT) ?? false;
+    return fit ? 0 : FLOAT_BOTTOM_BAR_VP;
+  }
+
+  /** 面板宽度（px）：悬浮键盘只占屏宽的一部分，固定键盘铺满 */
+  public static panelWidthPx(): number {
+    return PanelController.floating ? PanelController.vp2px(PanelController.floatingWidthVp())
+      : PanelController.dWidthPx;
+  }
+
+  /** 悬浮窗口宽度（vp）：按屏宽比例给，夹在最小与最大之间 */
+  private static floatingWidthVp(): number {
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    const screenVp = PanelController.dWidthPx / density;
+    return Math.min(FLOAT_MAX_W_VP, Math.max(FLOAT_MIN_W_VP, screenVp * FLOAT_WIDTH_RATIO));
+  }
+
+  /** 面板目标高度（px）：键盘内容高度 = 当前屏幕高度 × 基准比例 × 用户设置百分比，
+   *  再加上附加条（开源鸿蒙底栏 / 高度把手 / 悬浮拖动条）——附加条是固定高度，不跟着缩放。
+   *  与参考工程 inputMethod-ohos 的 dHeight * keyHeightRate 同款：以「当前屏幕高度」为基准，
+   *  横竖屏切换、折叠展开后屏高变了，键盘高度按比例自动跟着变，而不是拿固定数值乘百分比。
+   *
+   *  硬约束：固定键盘高度不得超过当前屏幕高度的 70%，超出部分不生效（截断）。
+   *  悬浮窗整窗可拖动、不贴底，不受贴底上限约束。 */
   public static panelHeightPx(): number {
     const scale = AppStorage.get<number>(ImeState.KB_SCALE) ?? 1;
     const fit = AppStorage.get<boolean>(ImeState.FULL_FIT) ?? false;
-    return PanelController.vp2px(
-      (PANEL_BASE_VP + (fit ? OHOS_BAR_VP : 0) + PanelController.extraHeightVp()) * scale);
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    const screenVp = PanelController.dHeightPx / density;
+    // 键盘内容按屏高比例算，但不低于可用下限——横屏屏高小，纯按比例会把键盘压扁没法用
+    const contentVp = Math.max(screenVp * KEYBOARD_BASE_RATE * scale, KEYBOARD_MIN_CONTENT_VP);
+    // 附加条固定高度叠加（不缩放，否则底栏/把手会被放大）
+    // 底部导航条区域由「开源鸿蒙适配」开关管：开着时自画底栏（OHOS_BAR_VP）就占这条区域，
+    // 关着时不留任何空白，键盘直接铺到底（系统手势条叠在底部是系统行为）。
+    const barsVp = (fit ? OHOS_BAR_VP : 0) + PanelController.extraHeightVp()
+      + PanelController.floatBarVp() + PanelController.floatBottomBarVp();
+    const wantVp = contentVp + barsVp;
+    // 贴底固定键盘：70% 屏高封顶；悬浮窗不夹屏高
+    const maxVp = screenVp * KEYBOARD_MAX_RATE;
+    const capVp = PanelController.floating || screenVp <= 0 ? wantVp : Math.min(wantVp, maxVp);
+    return PanelController.vp2px(Math.max(120, capVp));
   }
 
-  /** 键盘高度/缩放变化后重设窗口高度；失败忽略（面板尚未创建时） */
+  /** 键盘高度/缩放变化后重设窗口高度；失败忽略（面板尚未创建时）。
+   *
+   *  单向数据流：设置只决定「请求尺寸」→ resize 面板窗口 → 系统回传 sizeChange /
+   *  UI 容器回传 onAreaChange → reportUiArea 写 PANEL_W/H → 键盘重排。
+   *  这里绝不把请求尺寸写进 PANEL_W/H（那就是用设置值反向驱动 UI、和 UI 事件形成循环），
+   *  UI 布局尺寸只认实际量到的宽高。resize 前先重读屏幕实际尺寸，保证高度按当前屏高算。 */
   public static applyKeyboardScale(): void {
-    // 先把目标尺寸写进状态，页面立刻按新高度排版；窗口尺寸随后跟上，避免中间帧错位
-    PanelController.syncPanelSize();
+    PanelController.refreshDisplay();
     const panel = PanelController.panel;
     if (panel === undefined) {
       return;
     }
-    panel.resize(PanelController.dWidthPx, PanelController.panelHeightPx()).then((): void => {
-      PanelController.syncPanelSize();
-    }).catch((): void => {
-    });
+    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+      .catch((): void => {
+        // resize 未被接受：等下一次 inputStart 或屏幕事件再试，不写 UI 尺寸
+      });
   }
 
   public static onCreate(context: InputMethodExtensionContext): void {
@@ -71,9 +316,24 @@ export class PanelController {
     try {
       const dis = display.getDefaultDisplaySync();
       PanelController.dWidthPx = dis.width;
+      PanelController.dHeightPx = dis.height;
       PanelController.densityDPI = dis.densityDPI;
+      PanelController.defaultDisplayId = dis.id;
     } catch (error) {
       // 取不到屏幕信息时沿用默认值，窗口尺寸在 initWindow 里再试
+    }
+    // 屏幕尺寸变化（横竖屏切换 / 折叠屏展开）：重读宽高并重排面板。
+    // 软键盘面板里 onAreaChange 不回调，尺寸/方向只能靠 display 的 change 事件感知。
+    PanelController.displayChangeCallback = (displayId: number): void => {
+      // 不按 displayId 过滤：横竖屏切换时个别机型回调的 id 与缓存的默认屏 id 不一致，
+      // 严过滤会把这次变化整个丢掉（表现就是「监听不到宽高变化」）。
+      // 外接屏插拔也会进这里，但 onDisplayChange 读的是默认屏、内部有尺寸去重，误触发无副作用。
+      PanelController.onDisplayChange();
+    };
+    try {
+      display.on('change', PanelController.displayChangeCallback);
+    } catch (error) {
+      // 监听挂不上就只靠 inputStart 时重读（输入框切换时也会读一次）
     }
     // 键盘配色按系统深浅色从内核推一遍（候选条与键面同一份规则）
     try {
@@ -82,13 +342,39 @@ export class PanelController {
       // 读不到配置就用浅色兜底
     }
     PanelController.fullMode = PanelController.queryFullAccess();
+    // 实体键盘检测（M7.1）：插拔与开机已连接都在这感知，接上了就不弹软键盘
+    PhysicalDevice.changeHook = (connected: boolean): void => {
+      PanelController.onPhysicalKeyboardChanged(connected);
+    };
+    PhysicalDevice.init();
     PanelController.registerListeners();
-    PanelController.syncPanelSize();
+    PanelController.seedPanelSize();
     PanelController.initWindow();
+    PanelController.initStatusBar();
   }
 
   public static onDestroy(): void {
+    PhysicalDevice.onDestroy();
+    if (PanelController.displayChangeCallback) {
+      try {
+        display.off('change', PanelController.displayChangeCallback);
+      } catch (error) {
+      }
+      PanelController.displayChangeCallback = undefined;
+    }
     PanelController.unregisterListeners();
+    if (PanelController.statusPanel) {
+      inputMethodEngine.getInputMethodAbility().destroyPanel(PanelController.statusPanel);
+      PanelController.statusPanel = undefined;
+    }
+    PanelController.statusPanelShow = false;
+    if (PanelController.panelSizeCallback && PanelController.panel) {
+      try {
+        PanelController.panel.off('sizeChange', PanelController.panelSizeCallback);
+      } catch (error) {
+      }
+      PanelController.panelSizeCallback = undefined;
+    }
     if (PanelController.panel) {
       inputMethodEngine.getInputMethodAbility().destroyPanel(PanelController.panel);
       PanelController.panel = undefined;
@@ -107,37 +393,177 @@ export class PanelController {
     if (PanelController.mContext === undefined) {
       return;
     }
+    // 悬浮键盘是存盘的形态：建窗时直接按悬浮态立起来，位置在贴内容前落好。
+    // 建窗一律用固定态，悬浮靠 changeFlag 切——flag 不被设备接受时还能退回固定键盘，不至于建不出面板。
+    PanelController.floating = ImePrefs.keyboardFloat();
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, PanelController.floating);
+    // 建窗时就按形态定 flag（参考工程 inputMethod-ohos 同款）：2in1 / 已接实体键盘直接建成候选窗，
+    // 系统就不会在 inputStart 时把它按软键盘弹出来（那一下热切 flag 改不动窗口几何，
+    // 会留下「底边一块键盘大小的窗画着候选浮层」）。没实体键盘的 2in1 在会话到来后转回软键盘。
+    // 设置页关掉「监听物理键盘」时按没接键盘处理：建成软键盘，物理按键全部交给应用。
+    const desktopPC = ImePrefs.physKeys() && (deviceInfo.deviceType === '2in1' || PhysicalDevice.isConnected());
     const panelInfo: inputMethodEngine.PanelInfo = {
       type: inputMethodEngine.PanelType.SOFT_KEYBOARD,
-      // 0 = 固定态软键盘（部分 SDK 未导出 FIXED_MODE 常量，直接用数值）
-      flag: 0
+      flag: desktopPC ? PanelController.FLAG_CANDIDATE : PanelController.FLAG_FIXED
     };
+    if (desktopPC) {
+      PanelController.desktopMode = true;
+    }
     inputMethodEngine.getInputMethodAbility()
       .createPanel(PanelController.mContext, panelInfo)
       .then(async (inputPanel: inputMethodEngine.Panel): Promise<void> => {
         PanelController.panel = inputPanel;
-        await inputPanel.resize(PanelController.dWidthPx, PanelController.panelHeightPx());
+        // 面板真实尺寸（系统可能压缩请求值）：横竖屏切换后也靠它兜住 PANEL_W/PANEL_H。
+        // 只软键盘面板有这个事件；桌面候选窗由位图尺寸驱动，不走这里。
+        PanelController.panelSizeCallback = (size: window.Size): void => {
+          PanelController.onPanelSizeChange(size);
+        };
+        try {
+          inputPanel.on('sizeChange', PanelController.panelSizeCallback);
+        } catch (error) {
+          // 老版本 SDK 没有 sizeChange：继续用请求值 + display 事件
+        }
+        if (!desktopPC && PanelController.floating) {
+          try {
+            inputPanel.changeFlag(PanelController.FLAG_FLOATING);
+          } catch (error) {
+            // 这台设备不接受悬浮 flag：退回固定键盘（存盘也清掉，别让下次仍旧试）
+            PanelController.dropFloating();
+          }
+        }
+        try {
+          if (desktopPC) {
+            // 候选窗先按缺省尺寸立起来（位图出来后再按位图尺寸贴）
+            await inputPanel.resize(PanelController.vp2px(DESKTOP_DEFAULT_W_VP),
+              PanelController.vp2px(DESKTOP_DEFAULT_H_VP));
+          } else {
+            await inputPanel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx());
+          }
+        } catch (error) {
+          // 悬浮尺寸没被接受：退回固定键盘尺寸，别让建窗失败导致面板空白
+          if (!desktopPC && PanelController.floating) {
+            PanelController.dropFloating();
+            await inputPanel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+              .catch((): void => {
+              });
+          }
+        }
+        if (!desktopPC && PanelController.floating) {
+          const pos = PanelController.floatDefaultPos();
+          PanelController.floatX = pos[0];
+          PanelController.floatY = pos[1];
+          PanelController.floatPlaced = true;
+          // 落点失败不影响建窗（面板仍可显示，只是回到系统给的默认位置）
+          await inputPanel.moveTo(pos[0], pos[1]).catch((): void => {
+          });
+        }
         // 先落尺寸再挂页面，首帧键盘就按真实面板宽度算键宽（否则会用兜底值，右侧留白）
-        PanelController.syncPanelSize();
+        PanelController.seedPanelSize();
         await inputPanel.setUiContent('inputmethod/pages/Index');
         inputPanel.on('show', (): void => {
           // 面板每次弹出都按当前系统外观重刷配色（深色模式切换后第一帧就是对的）
           Palette.refresh();
           PanelController.panelShow = true;
+          // show 回调到了才算切换落定：之后的 hide 才算用户真的收键盘
+          PanelController.softShowInFlight = false;
+          // 系统在 inputStart / 切换输入法时总会先把 SOFT_KEYBOARD 面板按软键盘几何弹出来
+          // （[0 1439 3120 641] 那种）。桌面形态下要立刻改回候选窗，否则会看到「常驻状态栏 +
+          // 一块键盘大小的窗里画着候选浮层」：没内容就收起，有内容就重贴尺寸与光标位置。
+          if (PanelController.desktopMode) {
+            const wanted = PanelController.desktopHasContent();
+            PanelController.desktopWanted = wanted;
+            if (!wanted) {
+              PanelController.desktopHideGuard = true;
+              inputPanel.hide().catch((): void => {
+              });
+              return;
+            }
+            PanelController.fitDesktopWindow(inputPanel);
+          }
+          // 悬浮窗口显示时按记住的落点再放一次（系统可能把窗口挪回默认位置）
+          if (!PanelController.desktopMode && PanelController.floating && PanelController.floatPlaced) {
+            inputPanel.moveTo(PanelController.floatX, PanelController.floatY).catch((): void => {
+            });
+          }
         });
         inputPanel.on('hide', (): void => {
           PanelController.panelShow = false;
+          // 桌面 ↔ 软键盘切换的过渡中，changeFlag / resize 会捎带一条过期的收起：
+          // 它不是用户收键盘，既不作废组句，也不改临时软键盘态
+          if (PanelController.softShowInFlight) {
+            return;
+          }
+          // 桌面候选窗自己收起（组字与候选清空）不当作键盘收起：组句上文不断
+          if (PanelController.desktopHideGuard) {
+            PanelController.desktopHideGuard = false;
+            return;
+          }
+          // 软键盘真收起：临时软键盘态到此结束，状态栏按钮回到「进键盘」。
+          // 不清的话状态栏停在「关闭」图标，用户点它只是退回桌面，要再点一次才进键盘
+          const wasForced = AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false;
           // 键盘收起即作废本轮组字（引擎丢组句、学习数据落盘）
           if (PanelController.resetHook) {
             PanelController.resetHook();
           } else {
             ImeState.setCode('');
           }
+          if (wasForced) {
+            AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
+            PanelController.softKeyboardPinned = false;
+            // 物理键盘还连着：回桌面形态（没内容时 enterDesktop 自己保持隐藏）
+            if (PanelController.hasClient() && PhysicalDevice.isConnected()
+              && !PanelController.desktopMode) {
+              PanelController.enterDesktop();
+            }
+          }
+          PanelController.syncStatusBar();
         });
+        // 面板可能晚于 inputStart 建好：那时 enterDesktop 因为 panel 还没建被丢掉，
+        // 面板会一直停在键盘大小的窗口里画桌面分支（系统还给一块键盘背板）。
+        // 建好这里补一次形态：有实体键盘就进候选窗（没内容自己隐藏），否则转回软键盘并弹出来。
+        if (PanelController.hasClient()) {
+          if (PhysicalDevice.isConnected() && !PanelController.softKeyboardPinned) {
+            PanelController.enterDesktop();
+          } else {
+            // 2in1 但没接实体键盘：面板是按候选窗建的，退回软键盘（尺寸落定后再弹）
+            PanelController.exitDesktop();
+            PanelController.softShowInFlight = true;
+            PanelController.revealSoftPanel();
+          }
+        }
       })
       .catch((err: BusinessError): void => {
         console.error('createPanel failed: ' + JSON.stringify(err));
       });
+  }
+
+  /** 实体键盘插拔（M7.1/M7.2）：接上且输入会话活着 → 面板切桌面候选窗浮层；没有会话只收软键盘。
+   *  拔掉 → 回软键盘形态（有会话就弹回来，没有等下次 inputStart） */
+  private static onPhysicalKeyboardChanged(connected: boolean): void {
+    if (connected) {
+      // 用户主动 pin 了软键盘：插着键盘也保持软键盘形态，不重入桌面
+      if (PanelController.softKeyboardPinned) {
+        return;
+      }
+      if (PanelController.hasClient()) {
+        PanelController.enterDesktop();
+      } else {
+        PanelController.panel?.hide();
+      }
+    } else {
+      // 键盘拔掉：清除 pin 与临时软键盘态，回软键盘形态
+      PanelController.softKeyboardPinned = false;
+      AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
+      PanelController.exitDesktop();
+      if (PanelController.hasClient() && PanelController.panel) {
+        // 刚切完 flag / 尺寸：和状态栏进键盘同一条路，等尺寸落定再 show
+        PanelController.softShowInFlight = true;
+        PanelController.revealSoftPanel();
+      }
+      // exitDesktop 在「本来就不在桌面形态」时会提前返回，这里必须再对一次状态栏：
+      // 没有物理键盘了，常驻状态栏该收起来
+      PanelController.syncStatusBar();
+    }
   }
 
   private static registerListeners(): void {
@@ -146,10 +572,15 @@ export class PanelController {
       textInputClient: inputMethodEngine.InputClient): void => {
       PanelController.textInputClient = textInputClient;
       PanelController.kbController = kbController;
+      // 兜底：display 的 change 事件若错过这次旋转，进新输入框时按当前屏幕尺寸重排一遍
+      PanelController.onDisplayChange();
       PanelController.fullMode = PanelController.queryFullAccess();
       // 扩展的 onConfigurationUpdate 常收不到系统深浅色切换，弹键盘时按当前配置重刷一遍配色
       Palette.refresh();
       ImeState.init();
+      // 软键盘临时态是一次性的：新会话（下次唤起输入法）回到桌面形态 + 常驻状态栏
+      AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
+      PanelController.softKeyboardPinned = false;
       if (PanelController.startHook) {
         PanelController.startHook();
       }
@@ -158,12 +589,36 @@ export class PanelController {
       }).catch((): void => {
         AppStorage.setOrCreate(ImeState.ENTER_TYPE, 0);
       });
+      // 实体键盘已连接（M7.2）：会话一开始就把面板立成桌面候选窗浮层，位置等
+      // cursorContextChange 报上来光标坐标后再贴。用户主动 pin 了软键盘时不重入桌面
+      if (PhysicalDevice.isConnected() && !PanelController.softKeyboardPinned) {
+        PanelController.enterDesktop();
+      } else if (PanelController.desktopMode) {
+        // 2in1 但没接实体键盘（面板建窗时按候选窗立的）：会话开始就退回软键盘
+        PanelController.exitDesktop();
+        if (!PanelController.panelShow) {
+          PanelController.panel?.show();
+        }
+      }
     });
     // SDK 要求 off 时传同一个回调，保存引用
     const inputStopCallback = (): void => {
       // 只复位会话状态；窗口与监听属于 Ability 生命周期，不能在这里销毁
       PanelController.textInputClient = undefined;
       PanelController.kbController = undefined;
+      // 软键盘临时态随会话一起结束
+      AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
+      PanelController.softKeyboardPinned = false;
+      // 桌面候选窗（M7.2）：会话结束连浮层一起收（这次是真收起，组字作废落盘）
+      if (PanelController.desktopMode && PanelController.panelShow) {
+        // 真收起：不走「浮层自收」的 guard，让 hide 回调照常作废组句
+        PanelController.desktopHideGuard = false;
+        PanelController.desktopWanted = false;
+        PanelController.panel?.hide();
+      }
+      // 状态栏只在输入法激活时有：会话结束无条件收起（对齐参考工程 onInputStop → HidePage，
+      // 不能只靠 syncStatusBar 的条件判断，否则会话状态稍有偏差它就留在屏幕上）
+      PanelController.hideStatusBar();
       if (PanelController.resetHook) {
         PanelController.resetHook();
       }
@@ -172,20 +627,70 @@ export class PanelController {
     ability.on('inputStop', inputStopCallback);
     ability.on('keyboardShow', (): void => {
       Palette.refresh();
+      // 用户 pin 了软键盘：直接显示软键盘，不进桌面
+      if (PanelController.softKeyboardPinned) {
+        if (!PanelController.panelShow && PanelController.panel) {
+          PanelController.panel.show();
+        }
+        return;
+      }
+      // 桌面形态（M7.2）：实体键盘打字，面板立成桌面候选窗浮层而不是软键盘
+      if (PhysicalDevice.isConnected()) {
+        PanelController.enterDesktop();
+        return;
+      }
+      // 没有实体键盘：候选窗建的窗先退回软键盘，再弹出来
+      if (PanelController.desktopMode) {
+        PanelController.exitDesktop();
+      }
       if (!PanelController.panelShow && PanelController.panel) {
         PanelController.panel.show();
       }
     });
     ability.on('keyboardHide', (): void => {
+      // 从状态栏切虚拟键盘时 changeFlag / resize 也会捎带一条 keyboardHide：
+      // 过渡中不响应，否则刚显示出来的键盘会被它收掉
+      if (PanelController.softShowInFlight) {
+        return;
+      }
       PanelController.panel?.hide();
+      // 键盘收起 = 输入法不再激活：状态栏无条件一起收（参考工程 keyboardHide → HidePage）
+      PanelController.hideStatusBar();
     });
     ability.on('setSubtype', (subtype: InputMethodSubtype): void => {
       // 子类型切换（含本应用自己 switchCurrentInputMethodSubtype 触发的）同步到状态
       AppStorage.setOrCreate(ImeState.CHINESE, subtype.id !== 'english');
     });
+    // 物理键盘（M7.1）：keyEvent 返回 true 消费 / false 冒泡给应用；
+    // 没有输入会话时全放行。设置页关掉「监听物理键盘」时一律放行（按键归应用 / 系统）。
+    // SDK 要求 off 时传同一个回调，保存引用
+    const keyEventCallback = (event: KeyEvent): boolean => {
+      if (!ImePrefs.physKeys()) {
+        return false;
+      }
+      return PhysicalKeys.handle(event, PanelController.hasClient());
+    };
+    PanelController.keyEventCallback = keyEventCallback;
+    PanelController.delegate.on('keyEvent', keyEventCallback);
+    // 光标位置（M7.2）：桌面候选窗跟着光标走。x = 光标顶部 x，y = 光标底部 y（px）。
+    // SDK 要求 off 时传同一个回调，保存引用
+    const cursorCallback = (x: number, y: number, height: number): void => {
+      PanelController.cursorX = x;
+      PanelController.cursorY = y;
+      PanelController.cursorHeight = height;
+      if (PanelController.desktopMode && PanelController.panelShow) {
+        PanelController.moveDesktop();
+      }
+    };
+    PanelController.cursorCallback = cursorCallback;
+    PanelController.delegate.on('cursorContextChange', cursorCallback);
   }
 
   private static inputStopCallback: (() => void) | undefined = undefined;
+
+  private static keyEventCallback: ((event: KeyEvent) => boolean) | undefined = undefined;
+
+  private static cursorCallback: ((x: number, y: number, height: number) => void) | undefined = undefined;
 
   private static unregisterListeners(): void {
     const ability = inputMethodEngine.getInputMethodAbility();
@@ -196,6 +701,14 @@ export class PanelController {
     ability.off('keyboardShow');
     ability.off('keyboardHide');
     ability.off('setSubtype');
+    if (PanelController.keyEventCallback) {
+      PanelController.delegate.off('keyEvent', PanelController.keyEventCallback);
+      PanelController.keyEventCallback = undefined;
+    }
+    if (PanelController.cursorCallback) {
+      PanelController.delegate.off('cursorContextChange', PanelController.cursorCallback);
+      PanelController.cursorCallback = undefined;
+    }
   }
 
   /** 完整体验模式的缓存：getSecurityMode 是跨进程调用，按键反馈每键都查（KeyFeedback.tap），
@@ -313,5 +826,530 @@ export class PanelController {
   /** 工具栏 ⌄ 收起键盘 */
   public static hidePanel(): void {
     PanelController.panel?.hide();
+  }
+
+  // ---------- 桌面常驻状态栏（独立 STATUS_BAR 面板） ----------
+
+  /** 创建状态栏面板：与软键盘面板并存（系统允许一个 SOFT_KEYBOARD + 一个 STATUS_BAR）。
+   *  初始不显示——桌面形态且有输入会话时才显。位置读存盘值，没有就落右下角。 */
+  private static initStatusBar(): void {
+    if (PanelController.mContext === undefined) {
+      return;
+    }
+    const info: inputMethodEngine.PanelInfo = {
+      type: inputMethodEngine.PanelType.STATUS_BAR,
+      // FLAG_CANDIDATE：显隐完全由输入法自己控制，不随系统键盘显隐
+      flag: inputMethodEngine.PanelFlag.FLAG_CANDIDATE
+    };
+    inputMethodEngine.getInputMethodAbility()
+      .createPanel(PanelController.mContext, info)
+      .then(async (panel: inputMethodEngine.Panel): Promise<void> => {
+        PanelController.statusPanel = panel;
+        await panel.resize(PanelController.vp2px(STATUS_W_VP), PanelController.vp2px(STATUS_H_VP));
+        const pos = PanelController.statusDefaultPos();
+        await panel.moveTo(pos[0], pos[1]);
+        PanelController.statusX = pos[0];
+        PanelController.statusY = pos[1];
+        await panel.setUiContent('inputmethod/pages/StatusBar');
+        panel.on('show', (): void => {
+          PanelController.statusPanelShow = true;
+          PanelController.statusShowing = false;
+          // show 回调晚于收起请求（会话已经解绑）：补一次收起，
+          // 不然 statusPanelShow 被翻回 true，下次 sync 会以为已经收起而跳过
+          if (!PanelController.statusWanted) {
+            PanelController.statusPanelShow = false;
+            panel.hide().catch((): void => {
+            });
+          }
+        });
+        panel.on('hide', (): void => {
+          PanelController.statusPanelShow = false;
+          PanelController.statusShowing = false;
+        });
+        // 面板晚于会话建立时，这里补一次对齐（桌面形态有会话就显示）
+        PanelController.syncStatusBar();
+      })
+      .catch((): void => {
+        // 创建失败不致命：状态栏只是桌面辅助，打字不受影响
+      });
+  }
+
+  /** 状态栏的存盘位置（像素），没存过按右下角默认；拖动越界在 statusClamp 里夹 */
+  private static statusDefaultPos(): [number, number] {
+    const saved = ImePrefs.statusBarPos();
+    if (saved !== null) {
+      return PanelController.statusClamp(saved[0], saved[1]);
+    }
+    const margin = PanelController.vp2px(STATUS_MARGIN_VP);
+    const w = PanelController.vp2px(STATUS_W_VP);
+    const h = PanelController.vp2px(STATUS_H_VP);
+    return [Math.max(0, PanelController.dWidthPx - w - margin),
+      Math.max(0, display.getDefaultDisplaySync().height - h - margin)];
+  }
+
+  /** 把落点夹在屏幕内（左上留出一点、右下留状态栏自身尺寸），拖动与恢复都走这里 */
+  private static statusClamp(x: number, y: number): [number, number] {
+    const w = PanelController.vp2px(STATUS_W_VP);
+    const h = PanelController.vp2px(STATUS_H_VP);
+    let dispH = 0;
+    try {
+      dispH = display.getDefaultDisplaySync().height;
+    } catch (error) {
+    }
+    const maxX = Math.max(0, PanelController.dWidthPx - w);
+    const maxY = dispH > 0 ? Math.max(0, dispH - h) : Math.max(0, y);
+    // 夹紧到屏幕内，不强制留白（用户可拖到贴边）
+    return [Math.round(Math.min(maxX, Math.max(0, x))),
+      Math.round(Math.min(maxY, Math.max(0, y)))];
+  }
+
+  /** 状态栏显示与否：物理键盘连接 + 有输入会话 + 设置开关，且**不在**临时软键盘态。
+   *  它只是桌面形态的常驻辅助：进虚拟键盘就收起来，退出虚拟键盘（面板真收起）再重新显示，
+   *  会话解绑（输入框失焦）就随会话一起消失。 */
+  public static syncStatusBar(): void {
+    const panel = PanelController.statusPanel;
+    if (panel === undefined) {
+      return;
+    }
+    const enabled = AppStorage.get<boolean>(ImeState.STATUS_BAR) ?? true;
+    const forced = AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false;
+    const desired = PhysicalDevice.isConnected() && PanelController.hasClient() && enabled && !forced;
+    if (!desired) {
+      PanelController.hideStatusBar();
+      return;
+    }
+    PanelController.statusWanted = true;
+    if (PanelController.statusPanelShow || PanelController.statusShowing) {
+      return;
+    }
+    PanelController.statusShowing = true;
+    const pos = PanelController.statusDefaultPos();
+    PanelController.statusX = pos[0];
+    PanelController.statusY = pos[1];
+    panel.moveTo(pos[0], pos[1]).catch((): void => {
+    });
+    panel.show().then((): void => {
+      PanelController.statusShowing = false;
+      PanelController.statusPanelShow = true;
+      // show 期间又来了收起请求（会话解绑 / 进虚拟键盘 / 拔键盘）：补一次收起，
+      // 别停在「显示着但本意是收」
+      if (!PanelController.statusWanted) {
+        PanelController.statusPanelShow = false;
+        panel.hide().catch((): void => {
+        });
+      }
+    }).catch((): void => {
+      PanelController.statusShowing = false;
+      PanelController.statusPanelShow = false;
+    });
+  }
+
+  /**
+   * 无条件收起状态栏（键盘收起 / 会话结束 / 进虚拟键盘都走这里，对齐参考工程 HidePage 的做法）。
+   * 不能拿 statusPanelShow 去重：它只有 show/hide 回调才翻，show 回调晚于收起时那次收起会被跳过、
+   * 随后状态翻回 true，状态栏就挂在没有会话的屏幕上。hide 本身幂等，这里直接发，
+   * 并在 300 ms 后再确认一次（解绑那一刻的 hide 偶尔会被系统吞掉，迟到的显示回调也可能把它翻回来）。
+   */
+  public static hideStatusBar(): void {
+    PanelController.statusWanted = false;
+    PanelController.statusShowing = false;
+    PanelController.statusPanelShow = false;
+    const panel = PanelController.statusPanel;
+    if (panel === undefined) {
+      return;
+    }
+    panel.hide().catch((): void => {
+    });
+    if (PanelController.statusHideTimer !== -1) {
+      clearTimeout(PanelController.statusHideTimer);
+    }
+    PanelController.statusHideTimer = setTimeout((): void => {
+      PanelController.statusHideTimer = -1;
+      if (!PanelController.statusWanted) {
+        PanelController.statusPanelShow = false;
+        panel.hide().catch((): void => {
+        });
+      }
+    }, 300);
+  }
+
+  /** 状态栏拖动中：只移动窗口，不写盘。写盘会 flush + 广播设置变更，
+   *  每帧一次会让拖动严重卡顿、不跟手；落盘留到抬手 commitStatusBarPos */
+  public static dragStatusBar(x: number, y: number): void {
+    const panel = PanelController.statusPanel;
+    if (panel === undefined) {
+      return;
+    }
+    const pos = PanelController.statusClamp(x, y);
+    PanelController.statusX = pos[0];
+    PanelController.statusY = pos[1];
+    panel.moveTo(pos[0], pos[1]).catch((): void => {
+    });
+  }
+
+  /** 拖动抬手：把当前落点写盘一次（重启后恢复） */
+  public static commitStatusBarPos(): void {
+    ImePrefs.setStatusBarPos(PanelController.statusX, PanelController.statusY);
+  }
+
+  /** 状态栏当前落点（px），供拖动页取基准 */
+  public static statusPos(): [number, number] {
+    return [PanelController.statusX, PanelController.statusY];
+  }
+
+  /** 状态栏「键盘」按钮：从桌面形态临时切到虚拟（软）键盘。
+   *  物理键盘仍连着，靠 SOFT_KB_FORCED 让 Index 画软键盘、softKeyboardPinned 屏蔽桌面重入。
+   *  状态栏保持常驻——用户再点它（此时是「xmark」图标）就能回到桌面状态栏。
+   *  这是一次性的：下次 inputStart 会把 forced / pin 复位回桌面形态。 */
+  public static showSoftKeyboard(): void {
+    if (!PanelController.hasClient() || !PhysicalDevice.isConnected()) {
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, true);
+    PanelController.softKeyboardPinned = true;
+    // 过渡期间忽略捎回来的 hide / keyboardHide，直到这次 show 落定
+    PanelController.softShowInFlight = true;
+    PanelController.exitDesktop();
+    PanelController.revealSoftPanel();
+    // 状态栏保留：键盘按钮变成「关闭」，点它回桌面
+    PanelController.syncStatusBar();
+  }
+
+  /**
+   * 显示软键盘面板。changeFlag 与 resize 都要先落定再 show：紧接着 show 会被框架当成
+   * 「面板还在候选窗态」丢掉——表现就是第一次点键盘按钮没反应，再点一次才出来。
+   * 显示失败时回退临时软键盘态与 pin，别让状态栏停在点不动的「关闭」。
+   */
+  private static revealSoftPanel(): void {
+    const panel = PanelController.panel;
+    if (panel === undefined) {
+      PanelController.softShowInFlight = false;
+      return;
+    }
+    const reveal = (): void => {
+      panel.show().then((): void => {
+        PanelController.softShowInFlight = false;
+      }).catch((): void => {
+        PanelController.softShowInFlight = false;
+        PanelController.revertSoftKeyboard();
+      });
+    };
+    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+      .then(reveal)
+      .catch(reveal);
+    // show 回调万一不来，兜底清掉过渡标记：不然之后真正收键盘的事件全被吞掉
+    setTimeout((): void => {
+      PanelController.softShowInFlight = false;
+    }, 600);
+  }
+
+  /** 临时软键盘态回退（面板没显示出来）：清 forced / pin 并回桌面形态，
+   *  状态栏随之重新出现，用户再点一次就能进 */
+  private static revertSoftKeyboard(): void {
+    if (!(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false)) {
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
+    PanelController.softKeyboardPinned = false;
+    if (PanelController.hasClient() && PhysicalDevice.isConnected()) {
+      PanelController.enterDesktop();
+    }
+    PanelController.syncStatusBar();
+  }
+
+  // ---------- 悬浮键盘（可拖动的小窗） ----------
+
+  /** 悬浮键盘开关：切面板 flag、改窗口尺寸并按存盘位置落点；再点一次回固定键盘 */
+  public static setFloating(on: boolean): void {
+    if (PanelController.floating === on) {
+      return;
+    }
+    const panel = PanelController.panel;
+    if (panel === undefined) {
+      // 面板还没建（预览页 / 尚未初始化）：不动状态，免得页面按窄宽排版却没有窗口
+      return;
+    }
+    PanelController.floating = on;
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, on);
+    ImePrefs.setKeyboardFloat(on);
+    // 先把宽度/高度写回状态，页面按新尺寸排版；窗口尺寸随后跟上
+    PanelController.seedPanelSize();
+    try {
+      panel.changeFlag(on ? PanelController.FLAG_FLOATING : PanelController.FLAG_FIXED);
+    } catch (error) {
+      // 切不动就退回固定键盘：页面不能按窄宽排版而窗口还是全宽
+      if (on) {
+        PanelController.dropFloating();
+      }
+    }
+    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx()).then((): void => {
+      PanelController.seedPanelSize();
+      if (on && PanelController.floating) {
+        const pos = PanelController.floatDefaultPos();
+        PanelController.moveFloatTo(pos[0], pos[1]);
+      }
+    }).catch((): void => {
+      if (on) {
+        // 窗口尺寸没被接受：回固定键盘，别停在「窄排版 + 全宽窗」的中间态
+        PanelController.setFloating(false);
+      }
+    });
+  }
+
+  /** 退回固定键盘（不改窗口，调用方自己 resize）：设备不接受悬浮时用 */
+  private static dropFloating(): void {
+    PanelController.floating = false;
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, false);
+    ImePrefs.setKeyboardFloat(false);
+  }
+
+  /** 悬浮窗口的默认落点（px）：存过就回上次位置，没存过水平居中、离屏幕底部一段 */
+  private static floatDefaultPos(): [number, number] {
+    const saved = ImePrefs.floatPos();
+    if (saved !== null) {
+      return PanelController.floatClamp(saved[0], saved[1]);
+    }
+    let dispH = 0;
+    try {
+      dispH = display.getDefaultDisplaySync().height;
+    } catch (error) {
+      // 取不到屏幕高度就落到屏幕上方
+    }
+    const x = Math.max(0, (PanelController.dWidthPx - PanelController.panelWidthPx()) / 2);
+    const y = dispH > 0
+      ? Math.max(0, dispH - PanelController.panelHeightPx() - PanelController.vp2px(FLOAT_BOTTOM_VP))
+      : 0;
+    return [Math.round(x), Math.round(y)];
+  }
+
+  /** 把悬浮窗口落点夹在屏幕内（拖动与恢复都走这里） */
+  private static floatClamp(x: number, y: number): [number, number] {
+    const w = PanelController.panelWidthPx();
+    const h = PanelController.panelHeightPx();
+    let dispH = 0;
+    try {
+      dispH = display.getDefaultDisplaySync().height;
+    } catch (error) {
+      // 取不到屏幕高度就只夹横向
+    }
+    const maxX = Math.max(0, PanelController.dWidthPx - w);
+    const maxY = dispH > 0 ? Math.max(0, dispH - h) : Math.max(0, y);
+    return [Math.round(Math.min(maxX, Math.max(0, x))),
+      Math.round(Math.min(maxY, Math.max(0, y)))];
+  }
+
+  /** 拖动：移动悬浮窗口并记住落点（拖动中不写盘，松手 commitFloatPos） */
+  public static moveFloatTo(x: number, y: number): void {
+    const pos = PanelController.floatClamp(x, y);
+    PanelController.floatX = pos[0];
+    PanelController.floatY = pos[1];
+    PanelController.floatPlaced = true;
+    PanelController.panel?.moveTo(pos[0], pos[1]).catch((): void => {
+    });
+  }
+
+  /** 松手：把当前落点落盘，下次进悬浮键盘回到这里 */
+  public static commitFloatPos(): void {
+    if (!PanelController.floating) {
+      return;
+    }
+    ImePrefs.setFloatPos(PanelController.floatX, PanelController.floatY);
+  }
+
+  /** 悬浮窗口当前落点（px），拖动基准从这里读 */
+  public static floatPos(): [number, number] {
+    return [PanelController.floatX, PanelController.floatY];
+  }
+
+  // ---------- 桌面候选窗浮层（M7.2） ----------
+
+  /** 进桌面候选窗形态：面板切成候选窗浮层（FLAG_CANDIDATE），尺寸按最近一次位图
+   *  （没有就先立起缺省尺寸），位置贴到光标处，然后按内容自己显出来（FLAG_CANDIDATE 不随系统显隐）。
+   *
+   *  切换输入法（键盘扩展刚起来）时，系统会先把这块 SOFT_KEYBOARD 面板按软键盘几何弹出来；
+   *  那时热切 flag / resize 都不生效，窗口会一直停在底边键盘大小，候选位图被 ImageFill 拉满整条
+   *  （看着就是「虚拟键盘里显示 PC 候选词列表」）。所以只要面板还显示着，先收起来再切 flag、resize，
+   *  尺寸落定后按内容决定显不显示。 */
+  public static enterDesktop(): void {
+    const panel = PanelController.panel;
+    PanelController.desktopMode = true;
+    if (panel === undefined) {
+      // 面板还没建好（inputStart 常常早于 createPanel）：形态先记下，initWindow 建完会补一次
+      PanelController.syncStatusBar();
+      return;
+    }
+    const w = AppStorage.get<number>(ImeState.DESKTOP_W) ?? 0;
+    const h = AppStorage.get<number>(ImeState.DESKTOP_H) ?? 0;
+    const targetW = w > 0 ? w : PanelController.vp2px(DESKTOP_DEFAULT_W_VP);
+    const targetH = h > 0 ? h : PanelController.vp2px(DESKTOP_DEFAULT_H_VP);
+    const apply = (): void => {
+      try {
+        panel.changeFlag(PanelController.FLAG_CANDIDATE);
+      } catch (error) {
+        // 切不动时窗口仍可用，只是不浮（真机验）
+      }
+      PanelController.desktopW = targetW;
+      PanelController.desktopH = targetH;
+      const done = (): void => {
+        PanelController.moveDesktop();
+        PanelController.applyDesktopVisibility(PanelController.desktopHasContent());
+      };
+      panel.resize(targetW, targetH).then(done).catch(done);
+    };
+    if (PanelController.panelShow) {
+      // 切 flag / 改尺寸前先收：这次 hide 是形态切换，不算用户收键盘（guard 让回调跳过一次 reset）
+      PanelController.desktopHideGuard = true;
+      panel.hide().then(apply).catch(apply);
+    } else {
+      apply();
+    }
+    // 状态栏随桌面形态常驻显示（受开关与会话状态约束）
+    PanelController.syncStatusBar();
+  }
+
+  /** 桌面形态下当前有没有可显示的内容（组字或候选） */
+  private static desktopHasContent(): boolean {
+    const composing = AppStorage.get<boolean>(ImeState.HAS_COMPOSITION) ?? false;
+    const candidates = AppStorage.get<boolean>(ImeState.HAS_CANDIDATES) ?? false;
+    return composing || candidates;
+  }
+
+  /**
+   * 每帧调用的去重入口：显隐状态没变就不动窗口（show/hide 异步、回调才翻 panelShow，
+   * 每帧都发会把异步回调打乱）。真正显隐在 applyDesktopVisibility。
+   */
+  public static ensureDesktopVisible(desired: boolean): void {
+    if (!PanelController.desktopMode || desired === PanelController.desktopWanted) {
+      return;
+    }
+    PanelController.applyDesktopVisibility(desired);
+  }
+
+  /**
+   * 桌面候选窗显隐的底层：无条件把窗口显/隐到 desired，并同步 desktopWanted。
+   * 有内容 show、无内容 hide；浮层自己收起时置 desktopHideGuard，hide 回调跳过一次
+   * resetHook，组句上下文不断。inputStop 的真收起不走这里（那里显式清 guard）。
+   */
+  private static applyDesktopVisibility(desired: boolean): void {
+    if (!PanelController.desktopMode) {
+      return;
+    }
+    PanelController.desktopWanted = desired;
+    const panel = PanelController.panel;
+    if (panel === undefined) {
+      return;
+    }
+    if (desired) {
+      // 要显示：之前为切 flag 立起来的 guard 不再等那条回调，先清掉
+      PanelController.desktopHideGuard = false;
+      panel.show().catch((): void => {
+      });
+    } else {
+      // 只有确实显示着才会等来这条 hide 回调；本来就没显示时别立 guard，
+      // 否则这条 guard 会留到下一次真正的键盘收起把它吞掉
+      if (PanelController.panelShow) {
+        PanelController.desktopHideGuard = true;
+      }
+      panel.hide().catch((): void => {
+      });
+    }
+  }
+
+  /** 回软键盘形态：面板切回固定态，尺寸回键盘高度（applyKeyboardScale 负责 resize，
+   *  回传的真实尺寸由 onAreaChange / sizeChange 写回 UI） */
+  public static exitDesktop(): void {
+    if (!PanelController.desktopMode) {
+      return;
+    }
+    PanelController.desktopMode = false;
+    PanelController.desktopHideGuard = false;
+    PanelController.desktopWanted = false;
+    PanelController.desktopW = 0;
+    PanelController.desktopH = 0;
+    const panel = PanelController.panel;
+    if (panel === undefined) {
+      return;
+    }
+    try {
+      panel.changeFlag(PanelController.floating ? PanelController.FLAG_FLOATING : PanelController.FLAG_FIXED);
+    } catch (error) {
+    }
+    PanelController.applyKeyboardScale();
+    // 回软键盘时若开着悬浮键盘，落点也要恢复（桌面形态动过窗口尺寸与 flag）
+    if (PanelController.floating) {
+      const pos = PanelController.floatPlaced
+        ? PanelController.floatPos() : PanelController.floatDefaultPos();
+      PanelController.moveFloatTo(pos[0], pos[1]);
+    }
+    // 离开桌面形态：状态栏跟着收起
+    PanelController.syncStatusBar();
+  }
+
+  /** 桌面形态下把窗口重贴成候选窗尺寸与光标位置。系统 show 时会先按软键盘几何摆一遍
+   *  （整条底边），所以这里无条件 resize + move，不看 desktopW/H 的缓存。 */
+  private static fitDesktopWindow(panel: inputMethodEngine.Panel): void {
+    const w = AppStorage.get<number>(ImeState.DESKTOP_W) ?? 0;
+    const h = AppStorage.get<number>(ImeState.DESKTOP_H) ?? 0;
+    const targetW = w > 0 ? w : PanelController.vp2px(DESKTOP_DEFAULT_W_VP);
+    const targetH = h > 0 ? h : PanelController.vp2px(DESKTOP_DEFAULT_H_VP);
+    PanelController.desktopW = targetW;
+    PanelController.desktopH = targetH;
+    panel.resize(targetW, targetH).catch((): void => {
+    });
+    PanelController.moveDesktop();
+  }
+
+  /** 桌面候选窗尺寸跟位图走（DesktopRenderer 写 DESKTOP_W/H）；位图尺寸没变就不 resize */
+  public static syncDesktopSize(): void {
+    const panel = PanelController.panel;
+    if (panel === undefined || !PanelController.desktopMode) {
+      return;
+    }
+    const w = AppStorage.get<number>(ImeState.DESKTOP_W) ?? 0;
+    const h = AppStorage.get<number>(ImeState.DESKTOP_H) ?? 0;
+    if (w <= 0 || h <= 0
+      || (w === PanelController.desktopW && h === PanelController.desktopH)) {
+      return;
+    }
+    PanelController.desktopW = w;
+    PanelController.desktopH = h;
+    panel.resize(w, h).catch((): void => {
+    });
+  }
+
+  /** 浮层贴到光标处：光标下方放不下翻上方，x 出右边界往左收（光标 y 是底部 y，px） */
+  public static moveDesktop(): void {
+    const panel = PanelController.panel;
+    if (panel === undefined || !PanelController.desktopMode) {
+      return;
+    }
+    let dispH = 0;
+    try {
+      dispH = display.getDefaultDisplaySync().height;
+    } catch (error) {
+    }
+    const margin = PanelController.vp2px(DESKTOP_MARGIN_VP);
+    const w = AppStorage.get<number>(ImeState.DESKTOP_W) ?? PanelController.desktopW;
+    const h = AppStorage.get<number>(ImeState.DESKTOP_H) ?? PanelController.desktopH;
+    let y = PanelController.cursorY + margin;
+    if (dispH > 0 && h > 0 && y + h > dispH - margin) {
+      // 翻上方：光标顶 y - 光标高，再往上留一个浮层高
+      y = PanelController.cursorY - PanelController.cursorHeight - h - margin;
+    }
+    if (y < 0) {
+      y = 0;
+    }
+    let x = PanelController.cursorX;
+    if (PanelController.dWidthPx > 0 && w > 0 && x + w > PanelController.dWidthPx - margin) {
+      x = Math.max(0, PanelController.dWidthPx - margin - w);
+    }
+    panel.moveTo(Math.round(x), Math.round(y)).catch((): void => {
+    });
+  }
+
+  /** 收起桌面候选窗（组字与候选都空了）：浮层自己的收起，组句上文不断。
+   *  与 ensureDesktopVisible(false) 等价，保留这个语义化入口给后续调用方 */
+  public static hideDesktop(): void {
+    PanelController.ensureDesktopVisible(false);
   }
 }

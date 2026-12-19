@@ -3,7 +3,9 @@
 //!
 //! 鸿蒙的输入法跑在 `InputMethodExtensionAbility` 进程里，Engine 直接装在这个 `.so` 里。
 
+mod assets;
 mod cloud;
+mod log;
 mod out;
 mod panels;
 mod store;

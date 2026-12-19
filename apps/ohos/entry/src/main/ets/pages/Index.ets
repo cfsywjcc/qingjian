@@ -5,7 +5,7 @@
  * 二级页（A3–A10 与联网服务）经 SettingsNav 承载，与键盘面板里的设置同一套组件。
  * 试打框可直接验证输入法。
  */
-import { Context } from '@kit.AbilityKit';
+import { abilityAccessCtrl, Context } from '@kit.AbilityKit';
 import { bundleManager } from '@kit.AbilityKit';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
@@ -85,11 +85,30 @@ struct SettingsHome {
     }
     const ctx = this.getUIContext().getHostContext() as Context;
     ImePrefs.init(ctx);
+    this.requestMicPermission(ctx);
     // store 出口按目录读：共享沙箱批下来时，学习数据与输入法扩展共用同一份
     const group = ImeShare.groupDir(ctx);
     const userDir = group !== '' ? `${group}/user` : `${ctx.filesDir}/user`;
     ImeEngine.setDirs(userDir, userDir);
     this.refresh();
+  }
+
+  /** 语音输入要麦克风权限：没授权就弹系统授权框，已授权时系统直接返回不打扰 */
+  private requestMicPermission(ctx: Context): void {
+    try {
+      const atManager = abilityAccessCtrl.createAtManager();
+      const info = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      const status = atManager.checkAccessTokenSync(info.appInfo.accessTokenId, 'ohos.permission.MICROPHONE');
+      if (status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+        return;
+      }
+      atManager.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']).catch((): void => {
+        // 用户拒绝时语音入口仍给提示，不崩
+      });
+    } catch (err) {
+      // 权限检查失败不挡首页
+    }
   }
 
   /** 首页与主页各行的数字（进页面时读一次） */
@@ -137,7 +156,8 @@ struct SettingsHome {
         : ImePrefs.learningLanguage();
     this.cloudState = ImePrefs.cloudBaseUrl().length > 0
       ? (ImePrefs.cloudPredict() ? '云联想开' : '只翻译') : '未配置';
-    this.voiceState = ImePrefs.voiceProvider() === 'volcengine' ? '火山引擎' : '未配置';
+    this.voiceState = ImePrefs.voiceProvider() === 'volcengine' ? '火山引擎'
+      : ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
     try {
       const info = bundleManager.getBundleInfoForSelfSync(
         bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
@@ -482,6 +502,8 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '其他' })
         SetGroup() {
+          // 「资源下载」暂时只在输入法面板的设置里出现：主应用与扩展的 dataDir 不是同一份，
+          // 在主应用里下了装到主应用沙箱，输入法读不到，等于白下。等两端共用目录后再放出来。
           this.navRow(new SettingsRow('data', '数据', ''), 0, 2)
           this.navRow(new SettingsRow('about', '关于', this.version), 1, 2)
         }

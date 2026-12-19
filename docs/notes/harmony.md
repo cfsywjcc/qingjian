@@ -3,6 +3,51 @@
 鸿蒙端（`apps/ohos`）怎么接到框架与 Rust 内核、踩过的坑。设计见 [design/harmony-ui.md](../design/harmony-ui.md)，任务规划见 [plan/ohos-core.md](../plan/ohos-core.md)。
 对应安卓端各功能怎么接 Core 的记录是 [notes/android.md](android.md)，本文件同它的角色，按时间追加。
 
+## 2026-12-17 M7.2 桌面候选窗浮层（代码完成，待真机验）
+
+- **面板复用与 FLAG_CANDIDATE**：单个输入法只能建一个 SOFT_KEYBOARD 面板、面板不支持子窗，桌面候选窗复用同一个
+  面板：`changeFlag(FLAG_CANDIDATE)` + `resize(位图尺寸)` + `moveTo(光标处)`。PanelFlag 实查（26.0.0 SDK）：
+  FLG_FIXED=0、FLG_FLOATING=1、FLAG_CANDIDATE=2（since 15）——候选窗样式、显隐完全由输入法控制，参考工程传的 2
+  就是它。compatibleSdkVersion 15，正好可用。回软键盘 `changeFlag(FLG_FIXED)` + `applyKeyboardScale()`。
+- **浮层的收起不是「键盘收起」**：组字与候选都空时 `hideDesktop()` 自己收浮层，但面板 hide 回调里的 resetHook
+  （丢组句、断上文、落盘）要跳过一次（`desktopHideGuard`）——组句上文断了，云联想的句级上文就没了。inputStop /
+  拔键盘才是真收起，照旧作废组字。
+- **渲染走同一个 StripPainter**：`paint_desktop` 用同一份 `content.rows` 按页切片（`strip::desktop::desktop_frame`：
+  页内重编号 1–9、页码 footer、翻页旗标、高亮折算页内下标），候选条与桌面窗共用 `last` 位图与 `copy_pixels`，
+  不建第二个 Renderer、不重复加载字体。`DesktopMeta.hits` 的 candidate 在 Rust 侧折算成整份列表的绝对下标，
+  ArkTS 点了直接 `selectCandidate`，页偏移不过壳。命中区带 HitTarget::Page（翻页箭头）的在 StripHit::new 里过滤掉，
+  翻页全走键盘。整窗可见的候选照常记生词本（`qj_render_candidates` 里 note_displayed）。
+- **按键的 UP 成对消费**：方向键 / 翻页键的 DOWN 是否消费要看当时状态（有没有候选列表、组字中），UP 记在
+  `PhysicalKeys.heldKeys` 里成对消费，不把应用的按键抬起吞掉；字母数字这类 DOWN 恒消费的键仍走 `ours()` 静态表。
+- **emoji 候选的彩色字形**：渲染器画不出 COLRv1，词的位置上只画全角空格占位，桌面浮层原来没接壳补绘的路。
+  现在 `Rendered` 带 `words`（每个候选词文字的矩形 + 字号点，`Builder` 在绑定 `text` 的节点上记、排版后取矩形），
+  `DesktopMeta.emoji` 由下标换成 `EmojiCell`（绝对下标、原文、矩形、字号），`DesktopCandidates` 按矩形叠 Text
+  补画；字号是点（= vp），矩形是位图像素，除 density 得 vp。补画的字 `hitTestBehavior(None)`，不挡位图上的点击。
+- **改共享 crate 不重编 .so**：entry 的 CMakeLists 原来用 `OUTPUT + DEPENDS` 只列 `apps/ohos/core` 的源码，
+  改 `crates/qingjian-shell` / `qingjian-render` 时 cargo 不跑，HAP 里还是旧 `.so`（第一次改完 emoji 补画「没生效」
+  就是它：新 ArkTS 拿到旧 JSON 的 `emoji: number[]`，`cell.text` 是 undefined）。现在改成每次构建都调 cargo 的
+  `add_custom_target`，由 cargo 的依赖图决定重编，没变化时几百毫秒。
+- **桌面候选窗的 Image 也要 `syncLoad(true)`**：每次按键都换一张新 PixelMap，Image 缺省异步加载，换源那一帧
+  还画旧位图，而补画的 emoji（Text）已经是新帧的——看着就是「候选词变了、显示没刷新」「第二个候选对不上」，
+  点击用的命中区也已经是新的，于是点上屏的词和看到的词不一致。同候选条（见上文「候选条闪烁」）的修法。
+  ForEach 的键带上候选下标 + 文字 + 坐标，同一个下标换了 emoji 或换页挪了位置时也会重建。
+- **切换输入法时软键盘与状态栏一起冒出来**（2026-12-17，真机已验）：两个原因叠在一起——
+  ① `inputStart` 常常早于 `createPanel`，`enterDesktop()` 因为 `panel === undefined` 直接 return，形态没记下来；
+  ② 面板建窗时写死 `FLAG_FIXED`，系统在 inputStart 时按软键盘几何（`[0 1439 3120 641]`）把它弹出来，
+  之后热切 `FLAG_CANDIDATE` / resize 都改不动窗口几何。于是窗口停在底边键盘大小，页面按 `PHYS_KB` 画
+  `DesktopCandidates`，「常驻状态栏 + 一块键盘大小的窗里画着候选浮层」。
+  现在照参考工程 inputMethod-ohos：建窗时 `deviceType === '2in1' || PhysicalDevice.isConnected()` 就
+  **直接建成 `FLAG_CANDIDATE`**（并置 `desktopMode`、按候选窗缺省尺寸 resize）；面板建好后补一次形态
+  （有会话 + 实体键盘 → `enterDesktop`，否则 `exitDesktop` 回软键盘并 `show`）；`enterDesktop` 里先 hide
+  再切 flag / resize，`desktopMode` 在 `panel === undefined` 时也先记下；面板 `on('show')` 兜底：桌面形态下
+  没内容立刻 hide（guard 住，不算真收键盘），有内容按位图尺寸与光标位置重贴。`inputStart` / `keyboardShow`
+  在没有实体键盘时补 `exitDesktop`，2in1 没接键盘仍走软键盘。
+- **上屏后的联想词选不中**：数字键选候选原来只看 `ImeState.hasComposition()`，而联想词是上屏之后才出现的
+  （这时没有组字），按 1–9 只会把数字打进组字。现在桌面候选窗里有候选（`PhysicalKeys.hasDesktopCandidates()`）
+  也允许数字选词，当前页越界仍照常上数字。另外竖排候选的命中区原来只有「序号 + 词」那一窄条，
+  行右侧空白点了没反应；`paint_desktop` 把候选（无译文）的命中区按内容宽度铺满，译文命中区不扩、仍先命中。
+- **已知缺口**：光标坐标与 moveTo 的坐标系（窗口 vs 屏幕）真机才能确认，位置不对先查这里。
+
 ## 2026-11-28 真机反馈八：气泡选字 / 滑动挪光标
 
 - **长按气泡滑动的初始位置**：候选气泡（`CandidateBubble`）的命中原先按「手指为气泡中心」算槽位、显示却固定面板居中，
@@ -120,6 +165,32 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
 - **hvigor 不重编 Rust 的坑**：CMake 对 Rust 产物的 DEPENDS 是 configure 时的 GLOB，改了 Rust 源有时 ninja 不重跑 cargo（链接报
   `undefined symbol: qj_*` 但 `cargo check` 是好的）。清掉 `entry/.cxx/**/rust/` 再 `hvigorw` 就会重编。
 
+## 2026-12-17 M6 收尾 + M7.1：长按空格语音、物理键盘按键链路
+
+两件事一次做完（明细见 ohos-core.md 对应节），**都没过真机验收**。
+
+- **长按空格进语音**：`KeyCap` 的空格键（所有底行空格都走它）按下起 350ms 定时器（复用长按气泡的 `LONG_PRESS_MS`），到点
+  `KeyFeedback.hold()`（只震不响）+ `ImeSession.openVoice()`，`voiceHeld` 记下这次长按、抬手不再上屏空格。挪光标是键上直接滑动
+  （起判就 `cancelHold`），与语音长按天然不冲突；Down / Up / Cancel / 组件销毁 / 下次 Down 五处都复位 `voiceHeld`，防 Up 丢失后该键永远不出空格。
+  voice-and-swipe.md 的「按住说话、滑到撤回/发送块松手」完整交互没做，进的是现有语音面板（点话筒开录）的简化模型。
+- **物理键盘按键链路（M7.1）**：`PanelController.registerListeners()` 里 `delegate.on('keyEvent', ...)`（SDK 签名
+  `callback: (event: KeyEvent) => boolean`，true 消费 / false 冒泡；`off` 要传同一个回调），映射与执行在 `model/PhysicalKeys.ets`。
+  对照表记在 ohos-core.md M7.1；几个语义决定：
+  - 字母大小写自己定（`shiftKey || capsLock`），`inputChar(ch, true)` 走 explicit，不碰软键盘的大写键三态；
+  - 数字选词用 `ImeState.hasComposition()` 判断（不是 HAS_CANDIDATES——九宫格联想词不算组字），数字 1 → 下标 0；
+  - Esc 有组字才消费（`reinput` → 引擎 escape 收回组句），无组字放行给应用；
+  - Shift 单击切中英：按下置位、敲任何别的键取消、抬起时还挂着才 `toggleChinese`（参考工程 zh状态辅助 的做法）；
+  - UP 与消费的 DOWN 成对消费；Ctrl/Alt/Win/Fn 组合、方向键、翻页、Tab、小键盘、Delete 全放行（高亮移动与翻页等 M7.2）。
+  键码查证：SDK 26.0.0 的 `@ohos.multimodalInput.keyCode.d.ts`（Esc=2070 不是 2009 附近；参考工程里 2057/2058 当翻页用是
+  MINUS/EQUALS，别照抄）。
+- **实体键盘检测与软键盘隐藏（M7.1）**：`model/PhysicalDevice.ets`——`inputDevice.getDeviceIds()` 逐个 `getKeyboardTypeSync(id)` 认
+  `ALPHABETIC_KEYBOARD`（=2）；`on('change')` 只当重新检测的触发条件，连接与否以枚举为准（设备列表拿到但类型查不出的逐个跳过）。
+  onCreate 先 refresh 一遍再挂监听（开机前已连接的键盘能查到），状态写 `ImeState.PHYS_KB`、变化经 changeHook 通知 PanelController：
+  接上 `panel.hide()`（组字随 hide 回调作废落盘）、拔掉有会话才 `panel.show()`；`keyboardShow` 里桌面形态直接跳过。
+  面板窗口保留不销毁，M7.2 浮层或者复用它真机再定。inputDevice 没有把键盘类型写在 change 事件里，**别信事件参数**，一律重新枚举。
+- **hvigor 沙箱坑**：命令行构建要写用户目录（`.hvigor` / `.ohpm` 缓存），Trae 沙箱默认挡掉、报 `File permission denied`，
+  构建命令得跑在沙箱外。
+
 ## 2026-11-27 M1+M2：引擎接入与候选条渲染
 
 Frame JSON 驱动 UI（M1）与 Rust 位图候选条、字体清单、键盘配色（M2）。**已过 hvigor 构建，真机验收（真词库候选 / 学习落盘 / 位图与安卓对照）还没做**，验收清单见 ohos-core.md。
@@ -160,3 +231,70 @@ $env:Path = "D:/Program Files/Huawei/DevEco Studio/tools/node;$env:Path"
 D:/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.bat --mode module -p module=entry@default assembleHap --no-daemon
 hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 ```
+
+## 2026-12-18 M7.2 真机第三轮：状态栏显隐与虚拟键盘状态
+
+真机反馈的三条都出在「桌面 ↔ 软键盘」这条切换链上，根子是 `show()/hide()` 的**回调时序**被当成了状态。
+
+- **状态栏的显隐规则**：只在「实体键盘连接 + 有输入会话 + 开关开 + 不在临时软键盘态」时显示——
+  它只是桌面形态的常驻辅助。进虚拟键盘（`SOFT_KB_FORCED`）就收起来，软键盘真收起（工具栏 ⌄ / 系统返回）
+  清掉 forced 回桌面形态后再重新显示；输入框解绑（inputStop）随会话一起消失。
+- **解绑输入框后状态栏有时不收**：`syncStatusBar()` 原来用 `desired === statusPanelShow` 去重，而
+  `statusPanelShow` 只有 show/hide 回调才翻。会话刚显示完、`show` 回调还没到时 inputStop 就到了：
+  那次收起被当成「已经收起」跳过，随后 show 回调把状态翻成 true——输入法已经解绑，状态栏一直挂在屏幕上。
+  现在拆出 `hideStatusBar()`：**无条件** hide（不看条件、不看回调态），300 ms 后按 wanted 再补收一次；
+  `inputStop` 与 `keyboardHide` 直接调它（对齐参考工程 `KeyboardController` 的 `onInputStop` / `keyboardHide`
+  → `HidePage()` 同时收两个 panel 的做法——真机日志里 SDK 对 candidate flag 的 `HideKeyboard` 是
+  `panel flag is candidate, no need to hide`，系统不会替我们收，必须自己收）。显示侧仍由 `syncStatusBar()`
+  按「实体键盘 + 会话 + 开关 + 非虚拟键盘态」判断，`statusShowing` 只防重复 show，show 的 then 与面板
+  `show` 事件里再核对 wanted，晚到的显示请求会被补收。拔键盘时 `exitDesktop` 在「本来就不在桌面形态」
+  会提前 return，`onPhysicalKeyboardChanged` 末尾因此补一次 `syncStatusBar()`。
+- **状态栏点键盘要两次才进得去**：两个原因。①`showSoftKeyboard()` 里 `exitDesktop()` 的 changeFlag/resize
+  还没落定就 `panel.show()`，show 被框架当成「还在候选窗态」丢掉；现在等 `resize` 完成再 show
+  （`revealSoftPanel`），失败回退 forced/pin 并回桌面形态。②软键盘被系统返回 / 工具栏 ⌄ 收起时
+  `SOFT_KB_FORCED` 一直留着，下次点状态栏键盘时它还带着旧状态（要先把 forced 退掉才真进键盘）。
+  现在面板 `hide` 回调里真收起时清 forced/pin 并回桌面形态，状态栏随之重新显示。
+  切换过渡期间（`softShowInFlight`）忽略 changeFlag / resize 捎回来的过期 `hide` 与 `keyboardHide`，
+  否则刚显示出来的键盘会被立刻收掉。
+- **第一次拼音点「更多」候选列表空白**：`ImeSession.setMode()` 不管切什么形态都调 `syncNineKey()`。
+  `nineSynced` 在会话复位后是 null（未知），这时点「更多」进展开面板会真的下发一帧 `set_nine_key`——
+  它按「方案切换」把组句 **原样上屏**（`set_nine_key` 先 `take_raw()` 再 `refresh`），候选随之清空，
+  展开列表就是空白；第二次因为 `nineSynced` 已知不再下发，所以正常。现在 `setMode` / `backToPrevMode`
+  只在**键位形态之间**（26 键 ⇄ 九宫格 ⇄ 数字九宫格）真的换时才同步九键，面板形态不碰引擎；
+  会话复位（`resetHook`）时组句已空，补一次对齐，别留到下次可能的组句中。
+
+## 2026-12-18 M7 三问题修复：状态栏与浮层显隐
+
+- **STATUS_BAR 面板与候选浮层是两个独立 Panel**：SDK（26.0.0）允许一个 SOFT_KEYBOARD + 一个 STATUS_BAR 并存，
+  `inputMethodEngine.PanelType.STATUS_BAR`（枚举值 1）建的第二面板与软键盘面板同生命周期，flag 传 `PanelFlag.FLAG_CANDIDATE`
+  让它自管显隐；`PanelInfo` 类型从 `inputMethodEngine` 命名空间取（kit 也单独导出一份，参考工程用的是命名空间那份）。
+  第二面板要 `setUiContent` 到 main_pages.json 里注册的新页，否则详情页找不到。显隐由 `PanelController.syncStatusBar()`
+  在「桌面形态 + 有会话 + 开关开」时驱动，接点在 enterDesktop / exitDesktop / inputStop / 面板建成回调四处——
+  少一处就会在「会话先于面板建成」或「会话结束形态没变」时状态失步。
+- **浮层显隐别拿 `panelShow` 当判据**：`panel.show()/hide()` 是异步的，`panelShow` 由回调翻，同一个状态每帧都发 show/hide
+  会把异步回调打乱。用一个 `desktopWanted` 布尔做真源，`ensureDesktopVisible(desired)` 每帧比对去重，真正显隐在
+  `applyDesktopVisibility()` 无条件执行。`enterDesktop()` 里必须无条件对齐一次：changeFlag 后面板可能还留着软键盘的显示态，
+  此时 wanted 恰好等于目标值也会因去重被跳过——这正是「没输入拼音就冒空浮层」的根因。会话起始 syncEngine 那批
+  `setOptions/setEnglishMode` 帧可能带联想候选，用 `desktopRevealMuted` 压住它们，别点亮浮层。
+- **物理键 -/= 翻页**：`keyCode` 2057=MINUS、2058=EQUALS，夹在 GRAVE(2056)..PLUS(2066) 标点段里；翻页要在标点判断
+  **之前**拦截，只在桌面且有候选列表时消费，否则照常输出标点（保住普通 `-`/`=` 输入）。
+- **宿主机自检（无模拟器）**：把 `model/*.ets` 复制成 `.ts`、@kit 模块与全局（AppStorage/$r 等）打桩、用
+  `tsc --noEmit` 只挑真实故障码 `TS2307/2305/2724/2552/2551/2459/2561`。这套在本次直接抓出一个真错误：
+  `PanelController` 用了 `ImePrefs` 却没 import（TS2304）——真机要么编译失败、要么运行时 undefined。剩余 TS2347/TS2503
+  等是 ArkTS 声明式语法在纯 TS 下的预期噪声，忽略即可。桩与脚本放临时目录，不入库；要在仓库里固化就按
+  arkts-ui-host-selftest skill 的 `tools/uitest/` 骨架建一套。
+
+## 2026-12-17 物理键盘与状态栏软键盘三问题
+
+真机反馈的三条都在壳层分流 / 按键映射，Core 没动。
+
+- **拼音每敲一个字母自动上屏**：`ImeSession.inputPhysicalChar` 一进函数就 `select(0)` 收组句，本意只给大写字母另起一段，
+  小写也被收——第二个字母起每次都把上一位首选上屏。改成只在 `upper` 为真时收，小写原样进 `push`。
+- **Shift+数字 / Shift+符号输不出**：`PhysicalKeys` 的数字键分支整段不看 `shiftKey`（Shift+1 出 1、组字中还当成选词）；
+  标点键也是先信 `unicodeChar`。现在数字键 Shift 查 `SHIFT_DIGIT_BY_CODE`（1→! … 0→)）走 `PUNCT`，标点键 Shift 按下时
+  以 `PUNCT_BY_CODE` 的上档为准（系统给 0 或下档都能出对）；Shift 下的 `-`/`=` 不再当翻页。中文全角由 Core 的
+  `punctuate` 转，英文态原样出。
+- **状态栏进软键盘后没候选**：`ImeSession.applyFrame` 只看 `PHYS_KB` 就刷桌面浮层位图，`SOFT_KB_FORCED` 时画的却是软键盘，
+  候选条没有位图，看着就是「打不出字」。加 `desktopView() = physKb && !softKbForced` 决定刷桌面浮层还是候选条；
+  `PhysicalKeys.desktop()` 同条件，软键盘临时态下方向键 / 翻页放行给应用。
+- 没真机复验；宿主机只能按上面的 `tsc` 自检挑语法 / 漏 import 类错误。

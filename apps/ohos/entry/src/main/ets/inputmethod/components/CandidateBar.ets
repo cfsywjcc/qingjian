@@ -359,6 +359,9 @@ export struct CandidateBar {
                     .height(this.bmpH())
                     .objectFit(ImageFit.None)
                     .draggable(false)
+                    // 每次按键都换一张新 PixelMap；Image 缺省异步加载，换源那一帧先画占位（空白）
+                    // 就是「候选条闪一下」。官方 d.ts：出现加载闪烁时设 syncLoad(true)。
+                    .syncLoad(true)
                 }
                 .width('100%')
                 .height(this.pinyinH())
@@ -377,6 +380,8 @@ export struct CandidateBar {
                       .objectFit(ImageFit.None)
                       .draggable(false)
                       .position({ x: 0, y: -this.pinyinH() })
+                      // 同钉住那层：新 PixelMap 同步加载，别让它先画一帧空白（候选条闪一下）
+                      .syncLoad(true)
                     // 渲染器画不出彩色 emoji 的候选，壳在词的位置上自己画（同安卓 #902）
                     ForEach(this.meta()?.emoji ?? [], (index: number) => {
                       if (this.wordRect(index) !== null) {
@@ -390,6 +395,9 @@ export struct CandidateBar {
                   }
                   .width(this.bmpW())
                   .height(this.bmpH() - this.pinyinH())
+                  // 位图整体比这截高，往上挪出去的拼音行必须裁掉：
+                  // Stack 默认不裁，拼音行会在钉住的那道上再画一遍（看着就是两组拼音叠着）
+                  .clip(true)
                 }
                 // 气泡开着时交给气泡横滑，别让底下的候选一起滚
                 .scrollable(this.bubble === null ? ScrollDirection.Horizontal : ScrollDirection.None)
@@ -397,6 +405,8 @@ export struct CandidateBar {
                 .align(Alignment.Start)
                 .width('100%')
                 .layoutWeight(1)
+                // 视口也要裁：子层用 position 往上挪了拼音行高，溢出的部分不许画到钉住的拼音道上
+                .clip(true)
                 .onTouch((event: TouchEvent): void => {
                   this.onCandidatesTouch(event);
                 })
@@ -416,6 +426,9 @@ export struct CandidateBar {
                     .height(this.bmpH())
                     .objectFit(ImageFit.None)
                     .draggable(false)
+                    // 每次按键都换一张新 PixelMap；Image 缺省异步加载，换源那一帧先画占位（空白）
+                    // 就是「候选条闪一下」。官方 d.ts：出现加载闪烁时设 syncLoad(true)。
+                    .syncLoad(true)
                 }
                 .width('100%')
                 .height('100%')

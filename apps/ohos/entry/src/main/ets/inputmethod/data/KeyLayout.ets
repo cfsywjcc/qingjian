@@ -1,11 +1,12 @@
 /**
- * 键位表：26 键与九宫格，尺寸与角标按原型 k01/k03（docs/design/prototype）。
+ * 键位表：26 键、九宫格、数字、符号与注音，尺寸与角标按原型 k01/k03（docs/design/prototype）。
  * 键宽只描述「比例」：weight > 0 的键平分剩余宽度，weight = 0 的键用固定 width。
- * 实际像素由 QwertyKeyboard / NineKeyKeyboard 按面板宽度算出来再传给 KeyCap，
+ * 实际像素由 KeyboardBoard（26 键 / 注音 / 符号键盘）与 NineKeyKeyboard 按面板宽度算出来
+ * 再传给 KeyCap（layoutRows 同时给出键面左边缘，宽屏时拆左右两段），
  * 这样不会被 Row 的默认测量撑破（旧版靠 layoutWeight 会溢出、把删除键挤出屏幕）。
  */
 import { ImeSession } from '../model/ImeSession';
-import { ImeState, OHOS_BAR_VP } from '../model/ImeState';
+import { FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, ImeState, OHOS_BAR_VP } from '../model/ImeState';
 
 /** 键的行为类型 */
 export enum KeyAct {
@@ -143,7 +144,8 @@ export function fireKey(k: KeyDef): void {
       ImeSession.insertPair(k.data);
       break;
     case KeyAct.NONE:
-    case KeyAct.LANG:
+      // 行首标签这类无动作键：点了什么也不做（之前误并进 toggleShift）
+      break;
     case KeyAct.SHIFT:
       ImeSession.toggleShift();
       break;
@@ -202,7 +204,7 @@ const ROW1: string[] = ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'];
 const ROW2: string[] = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
 const ROW2_HINTS: string[] = ['~', '!', '@', '#', '%', '“', '”', '*', '?'];
 const ROW3: string[] = ['z', 'x', 'c', 'v', 'b', 'n', 'm'];
-const ROW3_HINTS: string[] = ['(', ')', '-', '–', ':', ';', '/'];
+const ROW3_HINTS: string[] = ['(', ')', '-', '_', ':', ';', '/'];
 
 /** 26 键四行键位（宽与角标按原型 k01） */
 export function qwertyRows(): KeyDef[][] {
@@ -299,6 +301,264 @@ export function rowInset(rowIndex: number): number {
   return rowIndex === 1 ? 16 : 5;
 }
 
+// ---------- 键盘排版：键位格子与宽屏左右分离 ----------
+//
+// 点击热区按「格子」算：一行的格子把键距、行缩进与板边距都吃掉，键面仍然画在原来的位置
+// （格子比键面大，多出来的部分透明）。旧版把键距留给 Row 的 space、行间留给 margin，
+// 手指落在键与键之间就没人接事件——真机上表现为「点了没反应」。
+
+/** 面板宽到多少（vp）就在左右两侧分开：平板竖屏 800 左右，横屏更宽；手机竖屏不到 400 */
+export const SPLIT_MIN_W: number = 600;
+
+/** 分离键盘单个键面的最大宽度（vp）：宽屏上不把键面拉成一块大板 */
+const SPLIT_MAX_KEY_W: number = 56;
+
+/** 分离键盘中间至少留出的空白（vp） */
+const SPLIT_MIN_MID: number = 72;
+
+/** 手机 26 键的字母键宽（vp）：分离键盘拿它当基准，按比例放大删除 / 回车 / shift 这类固定宽键 */
+const PHONE_KEY_UNIT: number = 30;
+
+/** 固定宽键在宽屏分离里的最大放大倍数：键面宽了但别把功能键撑成一块板 */
+const SPLIT_FIXED_MAX_SCALE: number = 1.7;
+
+/** 一行里的一段（整行不分离时只有一段；分离时左右各一段） */
+export class RowSegment {
+  public keys: KeyDef[] = [];
+  /** 每个键的键面宽 */
+  public widths: number[] = [];
+  /** 每个键键面左边缘在面板内的 x（长按气泡贴边夹紧用） */
+  public lefts: number[] = [];
+  /** 段在面板内的起点 x 与宽度 */
+  public start: number = 0;
+  public inner: number = 0;
+  /** 段左右内缩：外边含板边距与行缩进，内边（朝中间空白）为 0 */
+  public edgeL: number = 0;
+  public edgeR: number = 0;
+  /** 固定宽键排不满时贴右排（分离键盘右半区，外侧与屏幕边对齐） */
+  public alignEnd: boolean = false;
+}
+
+/** 整块键盘的排版结果：每行一段或两段 */
+export class BoardLayout {
+  public split: boolean = false;
+  public rows: RowSegment[][] = [];
+}
+
+/** 一行里有没有空格键（分离键盘要给另一边补一个） */
+function hasSpace(keys: KeyDef[]): boolean {
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].act === KeyAct.SPACE) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 一排键的实际宽度，固定宽键按 fixedScale 放大（分离键盘上用）：
+ * 弹性键平分扣掉固定宽键后的剩余宽度。
+ */
+export function rowWidthsScaled(row: KeyDef[], inner: number, gap: number,
+  fixedScale: number): number[] {
+  let fixedSum = 0;
+  let weightSum = 0;
+  for (let i = 0; i < row.length; i++) {
+    const k = row[i];
+    if (k.weight > 0) {
+      weightSum += k.weight;
+    } else {
+      fixedSum += k.width;
+    }
+  }
+  const flexTotal = Math.max(0, inner - fixedSum * fixedScale - gap * (row.length - 1));
+  const unit = weightSum > 0 ? flexTotal / weightSum : 0;
+  const out: number[] = [];
+  for (let i = 0; i < row.length; i++) {
+    const k = row[i];
+    out.push(k.weight > 0 ? unit * k.weight : k.width * fixedScale);
+  }
+  return out;
+}
+
+function makeSegment(keys: KeyDef[], start: number, inner: number, gap: number,
+  edgeL: number, edgeR: number, alignEnd: boolean, scaleFixed: boolean): RowSegment {
+  const seg = new RowSegment();
+  seg.keys = keys;
+  seg.start = start;
+  seg.inner = inner;
+  seg.edgeL = edgeL;
+  seg.edgeR = edgeR;
+  seg.alignEnd = alignEnd;
+  const avail = Math.max(20, inner - edgeL - edgeR);
+  // 分离键盘的字母键变宽了（每半区键数少），固定宽键（⌫ / ⏎ / shift / 符 / 中）要按
+  // 字母键与手机键宽的比例一起放大，否则宽屏上只有功能键还是手机尺寸，显得特别小。
+  let fixedScale = 1;
+  let fixedSum = 0;
+  let weightSum = 0;
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].weight > 0) {
+      weightSum += keys[i].weight;
+    } else {
+      fixedSum += keys[i].width;
+    }
+  }
+  if (scaleFixed && fixedSum > 0 && weightSum > 0) {
+    const gapSum = gap * (keys.length - 1);
+    const plain = rowWidths(keys, avail, gap);
+    let unitSum = 0;
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].weight > 0) {
+        unitSum += plain[i] / keys[i].weight;
+      }
+    }
+    // 放大倍数上限再压一道：弹性键（空格等）至少留一个手机键宽，别被功能键挤没
+    const roomCap = Math.max(1,
+      (avail - gapSum - PHONE_KEY_UNIT * weightSum) / fixedSum);
+    fixedScale = Math.min(SPLIT_FIXED_MAX_SCALE, roomCap,
+      Math.max(1, unitSum / weightSum / PHONE_KEY_UNIT));
+  }
+  seg.widths = fixedScale > 1
+    ? rowWidthsScaled(keys, avail, gap, fixedScale)
+    : rowWidths(keys, avail, gap);
+  let used = gap * (keys.length - 1);
+  for (let i = 0; i < seg.widths.length; i++) {
+    used += seg.widths[i];
+  }
+  const slack = alignEnd ? Math.max(0, avail - used) : 0;
+  let x = start + edgeL + slack;
+  for (let i = 0; i < seg.widths.length; i++) {
+    seg.lefts.push(x);
+    x += seg.widths[i] + gap;
+  }
+  return seg;
+}
+
+/** 一侧几个键在最大键宽下的自然宽度（含外侧留白） */
+function halfNatural(count: number, gap: number, edge: number): number {
+  return count * SPLIT_MAX_KEY_W + Math.max(0, count - 1) * gap + edge;
+}
+
+/** 分离键盘每半区的宽度：取各行较宽一侧的自然宽度，再夹到面板里（中间留白不小于下限） */
+function splitHalfW(rows: KeyDef[][], panelW: number, gap: number, boardPad: number,
+  insets: number[]): number {
+  const minMid = Math.max(SPLIT_MIN_MID, panelW * 0.12);
+  let natural = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const n = rows[r].length;
+    if (n < 2) {
+      continue;
+    }
+    const idx = Math.ceil(n / 2);
+    const edge = boardPad + (r < insets.length ? insets[r] : 0);
+    natural = Math.max(natural, halfNatural(idx, gap, edge));
+    natural = Math.max(natural, halfNatural(n - idx, gap, edge));
+  }
+  const limit = Math.max(0, (panelW - minMid) / 2);
+  return Math.min(natural, limit);
+}
+
+/**
+ * 整块键盘排版。split 为 true 时每行拆成左右两段贴两侧，
+ * 中间留白 = 面板宽 − 2 × 半区宽；为 false 时整行一段（外侧内缩为板边距 + 行缩进）。
+ */
+export function layoutRows(rows: KeyDef[][], panelW: number, gap: number, boardPad: number,
+  insets: number[], split: boolean): BoardLayout {
+  const out = new BoardLayout();
+  out.split = split;
+  if (!split) {
+    for (let r = 0; r < rows.length; r++) {
+      const edge = boardPad + (r < insets.length ? insets[r] : 0);
+      out.rows.push([makeSegment(rows[r], 0, panelW, gap, edge, edge, false, false)]);
+    }
+    return out;
+  }
+  const half = splitHalfW(rows, panelW, gap, boardPad, insets);
+  const rightStart = panelW - half;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const n = row.length;
+    const edge = boardPad + (r < insets.length ? insets[r] : 0);
+    const idx = Math.min(n, Math.max(1, Math.ceil(n / 2)));
+    let leftKeys = row.slice(0, idx);
+    let rightKeys = row.slice(idx);
+    // 空格两边各一个：底行只把空格分到一遍时，给另一遍补一个同样的空格键
+    // （两个拇指都够得着，也不让那一半的底行空出一大块）。只有一行真拆成两段时才补。
+    if (idx > 0 && idx < n) {
+      for (let i = 0; i < row.length; i++) {
+        if (row[i].act !== KeyAct.SPACE) {
+          continue;
+        }
+        if (i < idx) {
+          if (!hasSpace(rightKeys)) {
+            rightKeys = [row[i]].concat(rightKeys);
+          }
+        } else if (!hasSpace(leftKeys)) {
+          leftKeys = leftKeys.concat([row[i]]);
+        }
+        break;
+      }
+    }
+    const segs: RowSegment[] = [];
+    if (leftKeys.length > 0) {
+      segs.push(makeSegment(leftKeys, 0, half, gap, edge, 0, false, true));
+    }
+    if (rightKeys.length > 0) {
+      segs.push(makeSegment(rightKeys, rightStart, half, gap, 0, edge, true, true));
+    }
+    out.rows.push(segs.length > 0 ? segs
+      : [makeSegment(row, rightStart, half, gap, 0, edge, true, true)]);
+  }
+  return out;
+}
+
+/** 宽屏是否做左右分离（悬浮键盘不分离：窗口本身已经收窄） */
+export function splitActive(panelW: number): boolean {
+  const floating = AppStorage.get<boolean>(ImeState.KB_FLOAT) ?? false;
+  return !floating && panelW >= SPLIT_MIN_W;
+}
+
+/** 键盘左右外边距（vp）：26 键 / 注音 / 符号键盘共用 */
+export const BOARD_PAD: number = 3;
+
+/** 键距与行间（vp）：26 键 / 注音 / 符号键盘共用 */
+export const BOARD_GAP: number = 5;
+
+/**
+ * 一种键盘形态的键位表。
+ * kind 由 KeyboardBoard 的构造参数给定，同一个实例不会变；中文、全角标点这些
+ * 会变的开关由组件用 @StorageProp 订阅后自己重取，避免普通变量不随父组件同步。
+ */
+export function boardRows(kind: string, chinese: boolean): KeyDef[][] {
+  if (kind === 'zhuyin') {
+    return zhuyinRows();
+  }
+  if (kind === 'symbolPad') {
+    return symbolPadRows(chinese);
+  }
+  return qwertyRows();
+}
+
+/** 一种键盘形态各行两端的行缩进（26 键第二行 16，其余 5；注音与符号键盘 0） */
+export function boardInsets(kind: string): number[] {
+  if (kind === 'zhuyin') {
+    return [0, 0, 0, 0, 0];
+  }
+  if (kind === 'symbolPad') {
+    return [0, 0, 0, 0];
+  }
+  return [rowInset(0), rowInset(1), rowInset(2), rowInset(3)];
+}
+
+/** 一排键高：面板总高减去顶部条后按行数平分（注音五行，其余四行） */
+export function boardKeyH(kind: string, panelH: number, resize: boolean): number {
+  const area = keyboardAreaVp(panelH, resize);
+  if (kind === 'zhuyin') {
+    return Math.max(26, (area - BOARD_GAP * 4) / 5);
+  }
+  return Math.max(30, (area - BOARD_GAP * 3) / 4);
+}
+
 // ---------- 注音大千键盘（方案 zhuyin 的中文态；键位对齐安卓 KeyboardLayout.zhuyin） ----------
 
 /** 大千键位：注音符号与它在电脑键盘上的键，一行行对齐（同 Core 的 `zhuyin::layout::map_key`，
@@ -350,12 +610,23 @@ export function topStripContentVp(): number {
 /** 键盘高度调节时多出的把手条（vp） */
 export const RESIZE_STRIP_VP: number = 56;
 
-/** 键盘可用高度（vp）：面板总高减去顶部条（内容 + 上下外边距 6 + 5）与开源鸿蒙底栏；
- *  面板还没测出来时兜底 150 */
+/** 键盘可用高度（vp）：必须等于键区容器（layoutWeight(1)）真实分到的高度——
+ *  面板总高减去顶部条（内容 + 上下外边距）与开源鸿蒙底栏。
+ *  绝不能用 Math.max(150, ...) 硬撑：横屏面板本身很矮时，容器只分到 40vp，
+ *  这里却声明 150vp，键高按 150 算出来四行塞不进 40vp 的容器，键被压扁/重叠没法用。
+ *  面板高还没测出来（<=0）时才用一个兜底值。 */
 export function keyboardAreaVp(panelH: number, resize: boolean): number {
   const fit = AppStorage.get<boolean>(ImeState.FULL_FIT) ?? false;
-  const used = topStripContentVp() + 11 + (fit ? OHOS_BAR_VP : 0) + (resize ? RESIZE_STRIP_VP : 0);
-  return Math.max(150, panelH - used);
+  const floating = AppStorage.get<boolean>(ImeState.KB_FLOAT) ?? false;
+  // 开源鸿蒙适配开着时底部拖动区并进 OhosBottomBar，不再另扣备用拖动条高度
+  const floatBottom = floating && !fit ? FLOAT_BOTTOM_BAR_VP : 0;
+  const used = topStripContentVp() + 11 + (fit ? OHOS_BAR_VP : 0) + (resize ? RESIZE_STRIP_VP : 0)
+    + (floating ? FLOAT_BAR_VP + floatBottom : 0);
+  if (panelH <= 0) {
+    return 150;
+  }
+  // 与容器真实分配一致：不能小于 0，也不虚高
+  return Math.max(0, panelH - used);
 }
 
 /**

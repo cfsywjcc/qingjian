@@ -29,5 +29,5 @@ pub use store::{
     code_view, dictionaries, export_files, phrase_rules, phrases, setting_choices,
     shuangpin_choices, shuangpin_keycaps, stats, stats_detail, vocabulary,
 };
-pub use strip::{StripHit, StripMeta, StripPainter};
+pub use strip::{DESKTOP_PAGE, DesktopMeta, StripHit, StripMeta, StripPainter};
 pub use voice::{VoiceSettings, test_voice};

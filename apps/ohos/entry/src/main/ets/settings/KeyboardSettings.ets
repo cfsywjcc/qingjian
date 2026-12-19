@@ -17,10 +17,12 @@ export struct KeyboardSettingsPage {
   @State heightIndex: number = 2;
   @State fullFit: boolean = true;
   @State leftHand: boolean = false;
+  @State statusBar: boolean = true;
   @State vibrate: number = 2;
   @State clickSound: boolean = true;
   @State keycapScale: number = 1;
   @State popup: boolean = true;
+  @State physKeys: boolean = false;
 
   aboutToAppear(): void {
     const scale = ImePrefs.keyboardScale();
@@ -33,10 +35,12 @@ export struct KeyboardSettingsPage {
     this.heightIndex = best;
     this.fullFit = ImePrefs.getBoolPub(ImeState.FULL_FIT, true);
     this.leftHand = ImePrefs.getBoolPub(ImeState.LEFT_HAND, false);
+    this.statusBar = ImePrefs.getBoolPub(ImeState.STATUS_BAR, true);
     this.vibrate = ImePrefs.getNumberPub('keyVibrateLevel', 2);
     this.clickSound = ImePrefs.getBoolPub(ImeState.KEY_CLICK_SOUND, true);
     this.keycapScale = ImePrefs.keycapScale();
     this.popup = ImePrefs.getBoolPub(ImeState.KEY_POPUP, true);
+    this.physKeys = ImePrefs.physKeys();
   }
 
   private setHeight(index: number): void {
@@ -90,7 +94,7 @@ export struct KeyboardSettingsPage {
             desc: '开源鸿蒙没有系统底栏时自画一条：左切换输入法，右手写',
             on: this.fullFit,
             index: 0,
-            total: 2,
+            total: 3,
             onChange: (on: boolean): void => {
               this.fullFit = on;
               ImeSession.setFullFit(on);
@@ -101,15 +105,40 @@ export struct KeyboardSettingsPage {
             desc: '符号面板的分类挪到左列',
             on: this.leftHand,
             index: 1,
-            total: 2,
+            total: 3,
             onChange: (on: boolean): void => {
               this.leftHand = on;
               ImePrefs.toggleFlagTo(ImeState.LEFT_HAND, on);
             }
           })
+          SetSwitchRow({
+            title: '桌面常驻状态栏',
+            desc: '接实体键盘时在屏幕上浮出一条状态栏：切中英、标点、设置，可拖动',
+            on: this.statusBar,
+            index: 2,
+            total: 3,
+            onChange: (on: boolean): void => {
+              this.statusBar = on;
+              ImeSession.setStatusBar(on);
+            }
+          })
         }
         SetFoot({ label: '高度在输入法面板里也能调：工具栏的「键盘高度」。' })
         SetFoot({ label: '左手布局换手打字时，常用键都挪到拇指够得着的一侧。' })
+
+        SetGroupTitle({ label: '实体键盘' })
+        SetGroup() {
+          SetSwitchRow({
+            title: '监听物理键盘',
+            desc: '接蓝牙 / USB 键盘时由青简接管字母、数字与标点；关掉后按键直接交给应用',
+            on: this.physKeys,
+            onChange: (on: boolean): void => {
+              this.physKeys = on;
+              ImeSession.setPhysicalKeys(on);
+            }
+          })
+        }
+        SetFoot({ label: '2in1 设备默认开启监听，手机、平板默认关闭；接外接键盘要打中文时再打开。' })
 
         SetGroupTitle({ label: '按键' })
         SetGroup() {

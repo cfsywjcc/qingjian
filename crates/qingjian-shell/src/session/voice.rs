@@ -11,7 +11,7 @@ impl Session {
     pub fn set_voice(&mut self, settings: Option<&VoiceSettings>) {
         let transcriber = settings.map_or_else(
             || Box::new(NoTranscriber) as Box<dyn Transcriber>,
-            VoiceSettings::transcriber,
+            |settings| settings.transcriber(&self.data_dir),
         );
         self.set_transcriber(transcriber);
     }
@@ -25,6 +25,11 @@ impl Session {
     /// Rust 侧的识别方能不能用；壳据此决定走不走这条路。
     pub fn voice_available(&self) -> bool {
         self.transcriber.available()
+    }
+
+    /// 本地模型还在后台加载：可用为假但可以先进语音面板等它加载完。
+    pub fn voice_loading(&self) -> bool {
+        self.transcriber.loading()
     }
 
     pub fn voice_start(&mut self, sample_rate: u32) {

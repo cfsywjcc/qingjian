@@ -143,6 +143,7 @@ pub extern "C" fn qj_create_translation(
     user_dir: *const c_char,
     language: *const c_char,
 ) -> i64 {
+    crate::log::init();
     let parts = catch(|| Some((c_str(data_dir)?, c_str(user_dir)?, c_str(language)?)));
     let Some(Some((data_dir, user_dir, language))) = parts else {
         return 0;
@@ -182,6 +183,14 @@ pub extern "C" fn qj_commit_voice(handle: i64, text: *const c_char) -> *mut c_ch
 #[unsafe(no_mangle)]
 pub extern "C" fn qj_voice_available(handle: i64) -> c_int {
     catch(|| handle_of(handle).map(|h| i32::from(h.session.voice_available())))
+        .flatten()
+        .unwrap_or(0)
+}
+
+/// 本地模型是否还在后台加载（加载完之前 available 为假）。
+#[unsafe(no_mangle)]
+pub extern "C" fn qj_voice_loading(handle: i64) -> c_int {
+    catch(|| handle_of(handle).map(|h| i32::from(h.session.voice_loading())))
         .flatten()
         .unwrap_or(0)
 }

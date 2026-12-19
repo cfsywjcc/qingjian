@@ -25,6 +25,11 @@ export const setAppearance: (handle: number, theme: string, textScale: number) =
 export const renderStrip: (handle: number, highlighted: number, scale: number,
   dark: boolean, visibleWidth: number) => string | undefined;
 export const copyStrip: (handle: number, buffer: ArrayBuffer) => boolean;
+// 桌面候选窗浮层（M7.2）：renderCandidates 出 DesktopMeta JSON（vertical 竖排、highlighted 绝对下标、page 从 0 起），
+// copyCandidates 把预乘 RGBA 拷进壳备好的 ArrayBuffer
+export const renderCandidates: (handle: number, vertical: number, highlighted: number,
+  page: number, scale: number, dark: boolean) => string | undefined;
+export const copyCandidates: (handle: number, buffer: ArrayBuffer) => boolean;
 export const keyboardPalette: (theme: string, dark: boolean) => string | undefined;
 
 // ---------- M3：方案、选项、手势 ----------
@@ -83,6 +88,7 @@ export const pollPrediction: (handle: number) => string | undefined;
 export const createTranslation: (dataDir: string, userDir: string, language: string) => number;
 export const commitVoice: (handle: number, text: string) => string | undefined;
 export const voiceAvailable: (handle: number) => boolean;
+export const voiceLoading: (handle: number) => boolean;
 export const voiceStart: (handle: number, sampleRate: number) => void;
 export const voiceFeed: (handle: number, samples: ArrayBuffer) => void;
 export const voiceFinish: (handle: number) => void;
@@ -96,3 +102,8 @@ export const handwriteAvailable: (handle: number) => boolean;
 export const handwriteLoad: (handle: number, modelDir: string) => boolean;
 export const handwriteRecognize: (handle: number, strokes: string) => string | undefined;
 export const handwriteClear: (handle: number) => string | undefined;
+
+// ---------- 资源下载：请求 JSON → 结果 JSON ----------
+export const asset: (request: string) => string | undefined;
+export const assetInstallAsync: (request: string) => number;
+export const assetInstallPoll: (job: number) => string | undefined;

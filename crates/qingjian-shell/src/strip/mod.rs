@@ -1,5 +1,6 @@
 //! 候选条：把帧里的候选换成渲染器的行，画成位图交给壳贴（见 `docs/design/rendering.md`）。
 
+mod desktop;
 mod hit;
 mod meta;
 mod painter;
@@ -8,6 +9,9 @@ use qingjian_render::{Preedit, PreeditSegment, PreeditStyle, Row, Tone};
 
 use crate::frame::{Frame, FrameCandidate};
 
+pub use self::desktop::{
+    DESKTOP_PAGE, DesktopMeta, EmojiCell, desktop_frame, emoji_cells, total_pages,
+};
 pub use self::hit::StripHit;
 pub use self::meta::StripMeta;
 pub use self::painter::StripPainter;

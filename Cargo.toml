@@ -8,6 +8,7 @@ members = [
     "crates/qingjian-platform",
     "crates/qingjian-predict",
     "crates/qingjian-voice",
+    "crates/qingjian-asr",
     "crates/qingjian-lm",
     "crates/qingjian-format",
     "crates/qingjian-neural",
@@ -40,6 +41,7 @@ qingjian-learning = { path = "crates/qingjian-learning" }
 qingjian-platform = { path = "crates/qingjian-platform" }
 qingjian-predict = { path = "crates/qingjian-predict" }
 qingjian-voice = { path = "crates/qingjian-voice" }
+qingjian-asr = { path = "crates/qingjian-asr" }
 qingjian-lm = { path = "crates/qingjian-lm" }
 qingjian-format = { path = "crates/qingjian-format" }
 qingjian-neural = { path = "crates/qingjian-neural" }
@@ -75,6 +77,15 @@ ferrous-opencc = { version = "0.4.0", default-features = false, features = ["s2t
 # .qj 数据容器：mmap 打开、结构体数组零拷贝读取
 memmap2 = "0.9"
 zerocopy = { version = "0.8", features = ["derive"] }
+
+# 本地语音识别按路径加载 ONNX Runtime 动态库（onnxruntime 1.16.3，OHOS 用预编译 libonnxruntime.so）
+libloading = "0.8"
+
+# 鸿蒙端按需下载资源的校验与解压：qjz 是 gzip，语言模型 tar.gz，语音模型 tar.bz2，
+# 下载包在落盘前逐份验 SHA-256。bzip2 带 C 源码，DevEco 的 clang 能交叉编译（2026-12 实测）。
+sha2 = "0.10"
+bzip2 = "0.4"
+tar = "0.4"
 
 # 本地神经语言模型推理（字级 Transformer，权重 safetensors）
 candle-core = "0.11.0"

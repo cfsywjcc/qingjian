@@ -2,6 +2,7 @@
   "src": [
     "pages/Index",
     "pages/PanelPreview",
-    "inputmethod/pages/Index"
+    "inputmethod/pages/Index",
+    "inputmethod/pages/StatusBar"
   ]
 }

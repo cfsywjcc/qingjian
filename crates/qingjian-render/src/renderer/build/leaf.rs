@@ -56,7 +56,12 @@ impl Builder<'_> {
                         style: text_style,
                     },
                 };
-                self.scene.node(style, visual, &[])?
+                let node = self.scene.node(style, visual, &[])?;
+                // 词文字（不含序号与译文）的矩形：桌面候选窗的壳在上面补画彩色 emoji
+                if let (Some("text"), Some(row)) = (bind.as_deref(), ctx.row) {
+                    self.word_nodes.push((row.index, node, text_style.points));
+                }
+                node
             }
             NodeKind::Icon { icon, size, color } => {
                 let size = size * self.scale;

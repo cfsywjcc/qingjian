@@ -1,9 +1,25 @@
 /**
- * 开源许可页（设置 → 关于 → 开源许可）：列出鸿蒙版随包使用的开源库与数据资源。
+ * 开源许可页（设置 → 关于 → 开源许可）：列出鸿蒙版随包使用的开源库与数据资源，以及源码仓库地址。
  * 与仓库 deny.toml 的许可证清单、assets/ 各 README 的来源说明对应；
  * 换了依赖或随包数据要同步这份清单。
  */
-import { SetGroup, SetGroupTitle } from './SettingsUI';
+import { common } from '@kit.AbilityKit';
+import { SetFoot, SetGroup, SetGroupTitle } from './SettingsUI';
+
+/**
+ * 上游主仓：[站点, 地址]。Gitee 是国内镜像，两个指向同一份上游源码。
+ * GPLv3 要求分发二进制时提供对应源码，所以两组都要列：上游 + 本构建实际分发仓。
+ */
+const UPSTREAM_REPOS: string[][] = [
+  ['GitHub', 'https://github.com/qingjian-team/qingjian'],
+  ['Gitee', 'https://gitee.com/qingjian-team/qingjian'],
+];
+
+/** 本构建（鸿蒙版）的分发仓：[站点, 地址]。 */
+const DISTRIBUTION_REPOS: string[][] = [
+  ['GitHub', 'https://github.com/cfsywjcc/qingjian/tree/rqxjqr'],
+  ['Gitee', 'https://gitee.com/cgwlos/qingjian/tree/rqxjqr'],
+];
 
 /** 每条：[名称, 许可, 说明] */
 const LIBS: string[][] = [
@@ -46,6 +62,62 @@ const RESOURCES: string[][] = [
 
 @Component
 export struct LicensesPage {
+  /**
+   * 点仓库行拉起浏览器。主应用里 host context 是 UIAbilityContext，有 openLink；
+   * 输入法扩展里是 UIExtensionContext，没有这个方法（调用会抛），这时只提示手动访问。
+   * 地址本身在行里长按可复制，所以即使跳不过去也不至于拿不到。
+   */
+  private openRepo(address: string): void {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      context.openLink(address).catch((): void => {
+        this.toast(`打不开浏览器，请手动访问 ${address}`);
+      });
+    } catch (err) {
+      this.toast(`打不开浏览器，请手动访问 ${address}`);
+    }
+  }
+
+  private toast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (err) {
+      // 面板里偶尔拿不到 PromptAction，静默即可
+    }
+  }
+
+  @Builder
+  repoRow(site: string, address: string, last: boolean) {
+    Row({ space: 10 }) {
+      Column() {
+        Text(site)
+          .fontSize(16)
+          .fontColor($r('app.color.set_text'))
+        Text(address)
+          .fontSize(12)
+          .fontColor($r('app.color.set_sub'))
+          .margin({ top: 3 })
+          .copyOption(CopyOptions.LocalDevice)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text('打开')
+        .fontSize(14)
+        .fontColor($r('app.color.set_brand'))
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .border({
+      width: { bottom: last ? 0 : 0.5 },
+      color: $r('app.color.set_line')
+    })
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      this.openRepo(address);
+    })
+  }
+
   @Builder
   itemRows(items: string[][]) {
     Column() {
@@ -92,13 +164,33 @@ export struct LicensesPage {
     Scroll() {
       Column() {
         Column() {
-          Text('青简以 GPL-3.0-or-later 发布，源码见仓库。构建鸿蒙版用到了以下开源项目与数据资源，感谢各位作者。')
+          Text('青简以 GPL-3.0-or-later 发布。本构建（鸿蒙版）的对应源码见「本构建源码」，上游主仓一并列出。'
+            + '构建鸿蒙版用到了以下开源项目与数据资源，感谢各位作者。')
             .fontSize(13)
             .fontColor($r('app.color.set_sub'))
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
         .padding({ left: 4, top: 12, bottom: 4 })
+
+        SetGroupTitle({ label: '本构建源码（鸿蒙版）' })
+        SetGroup() {
+          Column() {
+            this.repoRow(DISTRIBUTION_REPOS[0][0], DISTRIBUTION_REPOS[0][1], false)
+            this.repoRow(DISTRIBUTION_REPOS[1][0], DISTRIBUTION_REPOS[1][1], true)
+          }
+          .width('100%')
+        }
+        SetFoot({ label: 'GPL-3.0 要求在分发二进制时提供对应源码：本构建的源码即上面两个仓库，可与下方上游主仓比对差异。' })
+
+        SetGroupTitle({ label: '上游主仓' })
+        SetGroup() {
+          Column() {
+            this.repoRow(UPSTREAM_REPOS[0][0], UPSTREAM_REPOS[0][1], false)
+            this.repoRow(UPSTREAM_REPOS[1][0], UPSTREAM_REPOS[1][1], true)
+          }
+          .width('100%')
+        }
 
         SetGroupTitle({ label: '开源库（随程序打包）' })
         this.itemRows(LIBS)

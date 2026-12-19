@@ -84,25 +84,51 @@ else()
     message(FATAL_ERROR "qingjian: 未知 ABI ${OHOS_ARCH}，只支持 arm64-v8a 与 x86_64")
 endif()
 
-file(GLOB_RECURSE QINGJIAN_RUST_SRC ${QINGJIAN_CORE_DIR}/src/*.rs)
 set(QINGJIAN_RUST_DIR ${CMAKE_CURRENT_BINARY_DIR}/rust)
 set(QINGJIAN_SO ${QINGJIAN_RUST_DIR}/${RUST_TARGET}/release/${QINGJIAN_SO_NAME})
 
-add_custom_command(
-    OUTPUT ${QINGJIAN_SO}
+# 每次都跑一遍 cargo，由它按自己的依赖图（含 workspace 里的 qingjian-shell / qingjian-render 等路径依赖）
+# 决定要不要重编。以前写成 OUTPUT + DEPENDS 只列 apps/ohos/core 的源码，改共享 crate 时 .so 不重编，
+# 壳拿到的还是旧的 JSON（2026-12-17 桌面候选窗 emoji 补画「改了不生效」就是它）；没变化时 cargo 几百毫秒返回。
+add_custom_target(
+    qingjian_ohos_rust
     COMMAND ${CMAKE_COMMAND} -E env
         "CARGO_TARGET_DIR=${QINGJIAN_RUST_DIR}"
         ${CARGO_EXE} build --release --target ${RUST_TARGET} --manifest-path ${QINGJIAN_CORE_DIR}/Cargo.toml
     WORKING_DIRECTORY ${QINGJIAN_CORE_DIR}
-    DEPENDS ${QINGJIAN_CORE_DIR}/Cargo.toml ${QINGJIAN_RUST_SRC}
     COMMENT "qingjian: cargo build --release --target ${RUST_TARGET}"
+    # 必须声明产物：否则清理 .cxx 后 ninja 在跑 cargo 之前检查 libentry.so 的隐式依赖，
+    # 找不到这个「没有生成规则」的 .so 直接报 missing and no known rule to make it
+    # （BYPRODUCTS 让 ninja 为它挂上本自定义命令的规则，首次构建也能先生成再链接）。
+    BYPRODUCTS ${QINGJIAN_SO}
     VERBATIM
 )
-add_custom_target(qingjian_ohos_rust ALL DEPENDS ${QINGJIAN_SO})
 
 add_library(entry SHARED napi_init.cpp)
 add_dependencies(entry qingjian_ohos_rust)
 
 add_library(qingjian_ohos SHARED IMPORTED GLOBAL)
 set_target_properties(qingjian_ohos PROPERTIES IMPORTED_LOCATION ${QINGJIAN_SO})
+
+# 本地语音识别的 ONNX Runtime 1.16.3（arm64）：scripts/fetch-ort.py 下载到 third_party/（不入库）。
+# 链进 entry → hvigor 的 ProcessLibs 把它一并打进 HAP 的 libs/arm64-v8a/；
+# 运行时 Rust 侧（qingjian-asr）按 /proc/self/maps 找到它的绝对路径再 dlopen。
+# 预编译库只有 arm64-v8a，模拟器（x86_64）不链它：本地 ASR 在模拟器上用不了
+# （dlopen 失败后照常回退），云端语音不受影响，其余功能与真机一致。
+set(QINGJIAN_ORT_LIB ${QINGJIAN_CORE_DIR}/../third_party/onnxruntime/libonnxruntime.so)
+set(QINGJIAN_LINK_ORT OFF)
+if(OHOS_ARCH STREQUAL "arm64-v8a")
+    if(NOT EXISTS ${QINGJIAN_ORT_LIB})
+        message(FATAL_ERROR "qingjian: 缺少 ONNX Runtime 动态库 ${QINGJIAN_ORT_LIB}，先在仓库根目录运行 python apps/ohos/scripts/fetch-ort.py")
+    endif()
+    add_library(onnxruntime SHARED IMPORTED GLOBAL)
+    set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION ${QINGJIAN_ORT_LIB})
+    set(QINGJIAN_LINK_ORT ON)
+else()
+    message(STATUS "qingjian: ABI ${OHOS_ARCH} 不链 ONNX Runtime，本地语音识别在模拟器上不可用")
+endif()
+
 target_link_libraries(entry PUBLIC libace_napi.z.so qingjian_ohos)
+if(QINGJIAN_LINK_ORT)
+    target_link_libraries(entry PUBLIC onnxruntime)
+endif()

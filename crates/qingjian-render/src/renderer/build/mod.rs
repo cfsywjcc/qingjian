@@ -43,6 +43,9 @@ pub(super) struct Builder<'a> {
     /// 候选窗口里各候选产出的节点（第几个候选，节点）：点击区域取它们的外接矩形。
     pub(super) candidate_nodes: Vec<(usize, NodeId)>,
 
+    /// 各候选的词文字节点（第几个候选，节点，字号点）：桌面候选窗的壳按它的矩形补画彩色 emoji。
+    pub(super) word_nodes: Vec<(usize, NodeId, f32)>,
+
     /// 各候选译文里每条译词的片段节点（第几个候选，第几条，节点）。
     pub(super) sense_nodes: Vec<(usize, usize, NodeId)>,
 

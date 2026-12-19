@@ -69,6 +69,43 @@ export interface NativeStripMeta {
   emoji: number[];
 }
 
+/** 桌面候选窗位图上的一块可点区域（qingjian-shell strip::StripHit，位图像素坐标；
+ *  candidate 是整份候选列表的绝对下标，已含页偏移） */
+export interface NativeDesktopHit {
+  candidate: number;
+  /** 有值时是这个候选下面的第几条译文 */
+  sense?: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 桌面候选窗里要壳自己补画的彩色 emoji（qingjian-shell strip::EmojiCell，位图像素坐标） */
+export interface NativeEmojiCell {
+  /** 整份候选列表的绝对下标 */
+  candidate: number;
+  /** 候选词原文（渲染器只画了全角空格占位） */
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 字号（点）：与 vp 同值，按它画 Text 与候选字一样大 */
+  size: number;
+}
+
+/** renderCandidates 返回的桌面候选窗说明（qingjian-shell strip::DesktopMeta，位图像素坐标） */
+export interface NativeDesktopMeta {
+  width: number;
+  height: number;
+  /** 主题底色（ARGB） */
+  background: number;
+  hits: NativeDesktopHit[];
+  /** 渲染器画不出彩色 emoji 的候选：壳按矩形与字号在词的位置上自己画 */
+  emoji: NativeEmojiCell[];
+}
+
 /** keyboardPalette 返回的键盘配色（qingjian-shell appearance::KeyboardPalette，ARGB 整数） */
 export interface NativePalette {
   dark: boolean;
@@ -86,6 +123,32 @@ export interface NativePalette {
   cloud: number;
   key_radius?: number;
   radius?: number;
+}
+
+/** 资源下载的结果（assets.rs 的 json_result：{ok,message,state}） */
+export interface AssetResult {
+  ok: boolean;
+  message: string;
+  state?: AssetState;
+}
+
+/** 一份资源在安装状态（assets.rs 的 AssetState） */
+export interface AssetState {
+  installed: boolean;
+  bytes: number;
+  label: string;
+}
+
+/** 资源下载请求（op: install / status / remove） */
+export interface AssetRequest {
+  op: string;
+  kind: string;
+  data_dir: string;
+  src?: string;
+  tier?: string;
+  sha256?: string;
+  /** 只有 kind = 'bundle' 用：解压后落到 data_dir 下的相对路径（dict.qjz → dict.qj） */
+  dest?: string;
 }
 
 /** 内核返回 undefined（panic 或句柄失效）时给 null */
@@ -220,6 +283,25 @@ export class Native {
   /** 把上次 renderStrip 画的像素拷进 buffer（预乘 RGBA，宽 × 高 × 4 字节） */
   public static copyStrip(handle: number, buffer: ArrayBuffer): boolean {
     return native !== undefined && native.copyStrip(handle, buffer);
+  }
+
+  /** 画最新一帧的桌面候选窗浮层，返回 DesktopMeta JSON；失败返回 null。
+   *  vertical 竖排（缺省）；highlighted 是整份候选列表的绝对下标，负数不高亮；page 从 0 起 */
+  public static renderCandidates(handle: number, vertical: boolean, highlighted: number,
+    page: number, scale: number, dark: boolean): NativeDesktopMeta | null {
+    if (native === undefined) {
+      return null;
+    }
+    const json = native.renderCandidates(handle, vertical ? 1 : 0, highlighted, page, scale, dark);
+    if (json === undefined) {
+      return null;
+    }
+    return JSON.parse(json) as NativeDesktopMeta;
+  }
+
+  /** 把上次 renderCandidates 画的像素拷进 buffer（预乘 RGBA，宽 × 高 × 4 字节） */
+  public static copyCandidates(handle: number, buffer: ArrayBuffer): boolean {
+    return native !== undefined && native.copyCandidates(handle, buffer);
   }
 
   /** 主题在 dark 外观下的键盘配色；失败返回 null（壳用内置色） */
@@ -538,6 +620,10 @@ export class Native {
     return native !== undefined && native.voiceAvailable(handle);
   }
 
+  public static voiceLoading(handle: number): boolean {
+    return native !== undefined && native.voiceLoading(handle);
+  }
+
   public static voiceStart(handle: number, sampleRate: number): void {
     if (native !== undefined) {
       native.voiceStart(handle, sampleRate);
@@ -608,6 +694,48 @@ export class Native {
   /** 收掉手写候选（重输、回键盘），返回空候选的一帧；笔迹由壳清 */
   public static handwriteClear(handle: number): NativeFrame | null {
     return native === undefined ? null : parseFrame(native.handwriteClear(handle));
+  }
+
+  // ---------- 资源下载：校验 / 解压 / 落盘 / 状态 ----------
+
+  /** 把下载好的原始文件交给内核安装 / 查询状态 / 删除；`.so` 没加载时给 ok=false */
+  public static asset(request: AssetRequest): AssetResult {
+    if (native === undefined) {
+      return { ok: false, message: '内核没装好' };
+    }
+    const json = native.asset(JSON.stringify(request));
+    if (json === undefined) {
+      return { ok: false, message: '内核没返回' };
+    }
+    try {
+      return JSON.parse(json) as AssetResult;
+    } catch (err) {
+      return { ok: false, message: '内核返回的不是 JSON' };
+    }
+  }
+
+  /** 异步安装（解包大模型不堵主线程）：立刻返回任务号，>0 才有效 */
+  public static assetInstallAsync(request: AssetRequest): number {
+    if (native === undefined) {
+      return 0;
+    }
+    return native.assetInstallAsync(JSON.stringify(request));
+  }
+
+  /** 轮询异步安装：还在跑返回 null，跑完返回结果并清掉任务 */
+  public static assetInstallPoll(job: number): AssetResult | null {
+    if (native === undefined) {
+      return null;
+    }
+    const json = native.assetInstallPoll(job);
+    if (json === undefined) {
+      return null;
+    }
+    try {
+      return JSON.parse(json) as AssetResult;
+    } catch (err) {
+      return { ok: false, message: '内核返回的不是 JSON' };
+    }
   }
 }
 

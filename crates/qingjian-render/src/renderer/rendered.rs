@@ -8,6 +8,25 @@ use crate::MaterialBacking;
 /// 不透明度低于它（约 5%）的投影外圈在浅色底上也几乎看不出，避让时不算。
 const VISIBLE_ALPHA: u8 = 12;
 
+/// 一个候选词文字（不含序号与译文）在内容区里的矩形，像素；`size` 是字号（点）。
+/// 渲染器画不出彩色 emoji 时，壳按它在词的位置上补画（同 Android #902）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WordBox {
+    /// 第几个候选（帧内下标；桌面候选窗按页切片后是页内下标）。
+    pub candidate: usize,
+
+    pub x: f32,
+
+    pub y: f32,
+
+    pub width: f32,
+
+    pub height: f32,
+
+    /// 文字字号（点）。
+    pub size: f32,
+}
+
 pub struct Rendered {
     /// 预乘 RGBA 位图，含阴影边。
     pub pixmap: Pixmap,
@@ -36,6 +55,9 @@ pub struct Rendered {
 
     /// 拼音行上各字之间的位置，点拼音行挪光标用；这一帧没画拼音行时为 `None`。
     pub preedit: Option<PreeditHit>,
+
+    /// 各候选的词文字矩形；候选条与桌面候选窗用它补画彩色 emoji。
+    pub words: Vec<WordBox>,
 }
 
 impl Rendered {
@@ -51,11 +73,16 @@ impl Rendered {
             hits,
             material: None,
             preedit: None,
+            words: Vec::new(),
         }
     }
 
     pub(crate) fn with_preedit(self, preedit: Option<PreeditHit>) -> Self {
         Self { preedit, ..self }
+    }
+
+    pub(crate) fn with_words(self, words: Vec<WordBox>) -> Self {
+        Self { words, ..self }
     }
 
     pub(crate) fn with_material(self, material: Option<MaterialBacking>) -> Self {

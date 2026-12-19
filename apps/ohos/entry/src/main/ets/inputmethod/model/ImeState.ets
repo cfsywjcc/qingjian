@@ -8,6 +8,13 @@ import { DeviceKind } from './DeviceKind';
 /** 开源鸿蒙适配底栏的高度（vp）：面板加高与键盘扣高共用这一个数 */
 export const OHOS_BAR_VP: number = 34;
 
+/** 悬浮键盘拖动条的高度（vp）：面板加高与键盘扣高共用这一个数 */
+export const FLOAT_BAR_VP: number = 30;
+
+/** 悬浮键盘底部备用拖动条的高度（vp）：悬浮窗拖到屏幕顶端后，顶上的拖动条会落进
+ *  状态栏/通知栏区域摸不到，底部这条保证仍能把窗口拖回来；面板加高与键区扣高同样共用它 */
+export const FLOAT_BOTTOM_BAR_VP: number = 26;
+
 /** 剪贴板条目 */
 export class ClipItem {
   public text: string = '';
@@ -56,8 +63,15 @@ export const ALL_TOOLS: ToolDef[] = [
   new ToolDef('symbol', '符号'),
   new ToolDef('clipboard', '剪贴板'),
   new ToolDef('translate', '翻译'),
-  new ToolDef('resize', '键盘高度')
+  new ToolDef('resize', '键盘高度'),
+  // 悬浮键盘：面板切成可拖动的悬浮窗，再点一次回固定键盘
+  new ToolDef('float', '悬浮')
 ];
+
+/** 工具 id → 文字字形；空串表示用 toolIcon 的系统符号（少数工具没有合适的内置符号） */
+export function toolGlyph(id: string): string {
+  return id === 'float' ? '浮' : '';
+}
 
 /** 工具 id → 图标；$r 只能用字面量，所以集中在这里用分支 */
 export function toolIcon(id: string): Resource {
@@ -105,6 +119,14 @@ export class ImeState {
   public static readonly ZH_MODE: string = 'imeZhMode';
   /** 数字九宫格依托的基础键盘（26 键 / 九宫格），数字键盘的「返回」回它 */
   public static readonly PAD_BASE: string = 'imePadBase';
+  /** 实体键盘已连接（蓝牙 / USB / 2in1）：桌面形态——软键盘不弹，M7.2 换桌面候选窗浮层 */
+  public static readonly PHYS_KB: string = 'imePhysKb';
+  /** 桌面形态下常驻悬浮状态栏（独立 STATUS_BAR 面板）：中英 / 标点 / 方案 / 键盘，可拖动 */
+  public static readonly STATUS_BAR: string = 'imeStatusBar';
+  /** 用户从状态栏点「键盘」临时切到虚拟软键盘：一次性的，下次 inputStart 复位回桌面形态。
+   *  Index 的桌面分支判 physKb && !softKbForced，物理键盘仍连着但本会话看软键盘；
+   *  常驻状态栏也按它收起（syncStatusBar），软键盘真收起后清掉、状态栏重新出现 */
+  public static readonly SOFT_KB_FORCED: string = 'imeSoftKbForced';
   /** 组字串（字母或数字） */
   public static readonly CODE: string = 'imeCode';
   /** 组字串显示形式（Core 帧的 preedit，含分词与纠错分段） */
@@ -121,6 +143,8 @@ export class ImeState {
   public static readonly PINYIN_CHOICES: string = 'imePinyinChoices';
   /** 拼音行右侧的一句话提示（删候选的结果），下一帧就没了 */
   public static readonly NOTICE: string = 'imeNotice';
+  /** 随包数据解包的结果（'ok' 或逐个失败原因）：设置页「状态诊断」显示，排查引擎起不来用 */
+  public static readonly BOOT_NOTE: string = 'imeBootNote';
   /** 组句处在算式 / 码点里：数字与运算符交进缓冲区 */
   public static readonly EXPRESSION: string = 'imeExpression';
   /** 这段组句在单字模式（展开面板的「单字」亮着） */
@@ -168,6 +192,10 @@ export class ImeState {
   public static readonly TOOLS: string = 'imeTools';
   /** 键盘高度缩放（1 = 100%） */
   public static readonly KB_SCALE: string = 'imeKbScale';
+  /** 悬浮键盘：面板为悬浮态（可拖动），宽屏上也不做左右分离 */
+  public static readonly KB_FLOAT: string = 'imeKbFloat';
+  /** 九宫格靠左 / 靠右（宽屏留白的一侧双击切换，默认靠左）：'left' | 'right' */
+  public static readonly NINE_SIDE: string = 'imeNineSide';
   /** 候选字号档（0.85/1/1.15/1.3）：候选条、工具栏的高度都跟它走（同安卓 62dp×max(1,档)） */
   public static readonly CANDIDATE_SCALE: string = 'imeCandidateScale';
   /** 繁体输出 */
@@ -200,6 +228,15 @@ export class ImeState {
   public static readonly PANEL_H: string = 'imePanelH';
   /** 候选条快照（位图 + 命中区 + 条底色 + 兜底要用的帧数据），一次写入、一次重建 */
   public static readonly STRIP: string = 'imeStrip';
+  /** 桌面候选窗快照（M7.2，位图 + 命中区 + 底色），一次写入、一次重建（同 STRIP 模式） */
+  public static readonly DESKTOP: string = 'imeDesktop';
+  /** 桌面候选窗位图的像素尺寸（DesktopRenderer 写，PanelController 贴窗口尺寸用） */
+  public static readonly DESKTOP_W: string = 'imeDesktopW';
+  public static readonly DESKTOP_H: string = 'imeDesktopH';
+  /** 桌面候选窗高亮的候选下标（整份列表的绝对下标；-1 = 没移过，空格照常上首选） */
+  public static readonly DESKTOP_HIGHLIGHT: string = 'imeDesktopHighlight';
+  /** 桌面候选窗当前页（从 0 起；数字键选当前页的第 n 个） */
+  public static readonly DESKTOP_PAGE: string = 'imeDesktopPage';
   /** 双拼键印（方案 → {initial, finals} 的 JSON），26 键在双拼方案下显示 */
   public static readonly SP_CAPS: string = 'imeSpCaps';
 
@@ -274,12 +311,18 @@ export class ImeState {
   public static readonly MODE_SETTINGS: string = 'settings';
   /** 语音录入面板（配好识别服务后，M6） */
   public static readonly MODE_VOICE: string = 'voice';
+  /** 长按空格临时语音：按住期间键盘区盖一层临时语音层，松手隐藏 */
+  public static readonly VOICE_HOLD_ACTIVE: string = 'imeVoiceHoldActive';
+  /** 临时语音层：手指滑进「撤回输入」区（松手不发送） */
+  public static readonly VOICE_HOLD_CANCEL: string = 'imeVoiceHoldCancel';
+  /** 临时语音层显示的实时识别文字 */
+  public static readonly VOICE_HOLD_TEXT: string = 'imeVoiceHoldText';
   /** 快捷翻译条（配好云端后，M6） */
   public static readonly MODE_TRANSLATE: string = 'translateBar';
 
   /** 默认工具栏工具 */
   public static readonly DEFAULT_TOOLS: string[] =
-    ['safepaste', 'emoji', 'keyboard', 'voice', 'symbol', 'clipboard'];
+    ['safepaste', 'emoji', 'keyboard', 'voice', 'symbol', 'clipboard', 'float'];
 
   /** 已初始化标记：init 在每个 inputStart 都会调，不能把用户改过的开关冲回默认 */
   private static inited: boolean = false;
@@ -307,6 +350,9 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.HAS_CANDIDATES, false);
     AppStorage.setOrCreate(ImeState.CHINESE, true);
     AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
+    // 桌面常驻状态栏缺省开（设置页可关）；只在 init 首轮落默认值，不冲用户改动
+    AppStorage.setOrCreate(ImeState.STATUS_BAR, true);
+    AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
     AppStorage.setOrCreate(ImeState.ENTER_TYPE, 0);
     AppStorage.setOrCreate(ImeState.SYMBOL_LOCK, false);
     AppStorage.setOrCreate(ImeState.SYMBOL_CAT, 0);
@@ -319,6 +365,11 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.SCHEME, 'pinyin26');
     AppStorage.setOrCreate<string[]>(ImeState.TOOLS, ImeState.DEFAULT_TOOLS);
     AppStorage.setOrCreate(ImeState.KB_SCALE, 1);
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_ACTIVE, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_CANCEL, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_TEXT, '');
+    AppStorage.setOrCreate(ImeState.NINE_SIDE, 'left');
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, 1);
     AppStorage.setOrCreate(ImeState.TRAD, false);
     AppStorage.setOrCreate(ImeState.KEY_SOUND, true);
@@ -336,6 +387,11 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.PANEL_W, 360);
     AppStorage.setOrCreate(ImeState.PANEL_H, 272);
     AppStorage.setOrCreate<object | null>(ImeState.STRIP, null);
+    AppStorage.setOrCreate<object | null>(ImeState.DESKTOP, null);
+    AppStorage.setOrCreate(ImeState.DESKTOP_W, 0);
+    AppStorage.setOrCreate(ImeState.DESKTOP_H, 0);
+    AppStorage.setOrCreate(ImeState.DESKTOP_HIGHLIGHT, -1);
+    AppStorage.setOrCreate(ImeState.DESKTOP_PAGE, 0);
     // 键盘配色兜底：内核起来前先用现在这套内置浅色（值与 resources 的 ime_* 一致）
     AppStorage.setOrCreate(ImeState.PAL_DARK, false);
     AppStorage.setOrCreate(ImeState.PAL_BOARD, '#E7EBE3');
@@ -371,6 +427,8 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
     AppStorage.setOrCreate(ImeState.SYMBOL_LOCK, false);
     AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
+    AppStorage.setOrCreate(ImeState.DESKTOP_HIGHLIGHT, -1);
+    AppStorage.setOrCreate(ImeState.DESKTOP_PAGE, 0);
   }
 
   // ---------- 变了才写的守卫：AppStorage.setOrCreate 值没变也会惊动一串订阅组件，
@@ -451,6 +509,9 @@ export class ImeState {
     ImeState.setBool(ImeState.SINGLE_CHARS, frame.single_chars);
     ImeState.setBool(ImeState.HAS_COMPOSITION, composing);
     ImeState.setBool(ImeState.HAS_CANDIDATES, texts.length > 0);
+    // 桌面候选窗（M7.2）：候选整份换过，高亮与页码回起点
+    ImeState.setNumber(ImeState.DESKTOP_HIGHLIGHT, -1);
+    ImeState.setNumber(ImeState.DESKTOP_PAGE, 0);
     if (frame.commit.length > 0) {
       AppStorage.setOrCreate<number>(ImeState.HANDWRITE_COMMIT,
         (AppStorage.get<number>(ImeState.HANDWRITE_COMMIT) ?? 0) + 1);

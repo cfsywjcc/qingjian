@@ -397,6 +397,10 @@ export class ImeEngine {
     return Native.voiceAvailable(ImeEngine.handle);
   }
 
+  public static voiceLoading(): boolean {
+    return Native.voiceLoading(ImeEngine.handle);
+  }
+
   public static voiceStart(sampleRate: number): void {
     Native.voiceStart(ImeEngine.handle, sampleRate);
   }

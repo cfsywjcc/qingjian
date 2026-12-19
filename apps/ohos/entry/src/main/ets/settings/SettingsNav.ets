@@ -5,6 +5,7 @@
  * （allowImport=false）。面板侧根列表顶部带原「键盘设置」tab 的快捷开关（showRoot 时显示）。
  */
 import { AppearanceSettingsPage } from './AppearanceSettings';
+import { AssetDownloadSettingsPage } from './AssetDownloadSettings';
 import { AboutSettingsPage, DataSettingsPage, StatsSettingsPage } from './DataPages';
 import { DictSettingsPage } from './DictSettings';
 import { CloudPage, VoicePage } from './NetworkSettings';
@@ -25,6 +26,7 @@ const TITLES: string[][] = [
   ['dict', '词库'],
   ['cloud', '云端大模型'],
   ['voice', '语音识别'],
+  ['assets', '资源下载'],
   ['stats', '输入统计'],
   ['data', '数据'],
   ['about', '关于'],
@@ -66,7 +68,7 @@ export struct SettingsNav {
 
   /** 面板里的一级入口（扩展里不列词库页？词库页本身会隐藏导入，列表保留查看） */
   private rootPages(): string[] {
-    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'stats', 'cloud', 'voice', 'data', 'about'];
+    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'stats', 'cloud', 'voice', 'assets', 'data', 'about'];
   }
 
   /** 快捷开关的当前值 */
@@ -200,6 +202,8 @@ export struct SettingsNav {
       CloudPage()
     } else if (this.topPage() === 'voice') {
       VoicePage()
+    } else if (this.topPage() === 'assets') {
+      AssetDownloadSettingsPage()
     } else if (this.topPage() === 'stats') {
       StatsSettingsPage()
     } else if (this.topPage() === 'data') {

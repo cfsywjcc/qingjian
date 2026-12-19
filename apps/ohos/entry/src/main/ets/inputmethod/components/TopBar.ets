@@ -4,7 +4,7 @@
  * 「安全粘贴」用系统 PasteButton：点击授权后 ImeSession 读剪贴板并上屏。
  */
 import { ImeSession } from '../model/ImeSession';
-import { ImeState, toolIcon } from '../model/ImeState';
+import { ImeState, toolGlyph, toolIcon } from '../model/ImeState';
 import { Glyph } from './Glyph';
 
 @Component
@@ -17,6 +17,10 @@ export struct TopBar {
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
   @StorageProp(ImeState.PAL_FAINT) palFaint: string = '#D8D8DC';
   @StorageProp(ImeState.PAL_KEY_FN) palKeyFn: string = '#D3D7CC';
+  /** 悬浮键盘：工具栏「悬浮」亮起，点一下开 / 关 */
+  @StorageProp(ImeState.KB_FLOAT) floating: boolean = false;
+  /** 当前面板形态：语音面板时「语音」工具亮起，再点一下回键盘 */
+  @StorageProp(ImeState.MODE) mode: string = ImeState.MODE_QWERTY;
 
   private fire(id: string): void {
     if (id === 'emoji') {
@@ -24,7 +28,12 @@ export struct TopBar {
     } else if (id === 'keyboard') {
       ImeSession.openPicker();
     } else if (id === 'voice') {
-      ImeSession.openVoice();
+      // 已在语音面板：再点一下语音工具回输入键盘（进行中的录音由面板卸载时取消）
+      if (ImeState.mode() === ImeState.MODE_VOICE) {
+        ImeSession.backToPrevMode();
+      } else {
+        ImeSession.openVoice();
+      }
     } else if (id === 'handwrite') {
       ImeSession.toggleHandwrite();
     } else if (id === 'symbol') {
@@ -35,7 +44,27 @@ export struct TopBar {
       ImeSession.openTranslate();
     } else if (id === 'resize') {
       ImeSession.openResize();
+    } else if (id === 'float') {
+      ImeSession.toggleFloat();
     }
+  }
+
+  /** 工具图标色：开着的工具（悬浮 / 语音面板）用品牌色 */
+  private tintOf(id: string): ResourceColor {
+    if (id === 'float' && this.floating) {
+      return this.palBrand;
+    }
+    if (id === 'voice' && this.mode === ImeState.MODE_VOICE) {
+      return this.palBrand;
+    }
+    return this.palGloss;
+  }
+
+  /** 工具项的复用键：开 / 关状态影响图标色，必须带上 */
+  private toolKey(id: string): string {
+    const active = (id === 'float' && this.floating)
+      || (id === 'voice' && this.mode === ImeState.MODE_VOICE);
+    return `tool_${id}_${active ? 'on' : 'off'}`;
   }
 
   private toast(message: string): void {
@@ -87,7 +116,15 @@ export struct TopBar {
                   })
               } else {
                 Button({ type: ButtonType.Normal, stateEffect: true }) {
-                  Glyph({ icon: toolIcon(id), iconSize: 19, tint: this.palGloss })
+                  if (toolGlyph(id).length > 0) {
+                    // 没有合适内置符号的工具用文字字形（悬浮）
+                    Text(toolGlyph(id))
+                      .fontSize(17)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.tintOf(id))
+                  } else {
+                    Glyph({ icon: toolIcon(id), iconSize: 19, tint: this.tintOf(id) })
+                  }
                 }
                 .backgroundColor(Color.Transparent)
                 .width(50)
@@ -100,7 +137,8 @@ export struct TopBar {
                 })
               }
             }
-          }, (id: string) => `tool_${id}`)
+          // 「悬浮」与语音面板的键带上开关态：ForEach 只在键变化时重建，不然图标不亮
+          }, (id: string) => this.toolKey(id))
         }
         .listDirection(Axis.Horizontal)
         .alignListItem(ListItemAlign.Center)

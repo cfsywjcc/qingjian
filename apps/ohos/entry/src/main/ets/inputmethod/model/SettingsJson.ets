@@ -67,11 +67,14 @@ export interface CloudCfg {
   predict: boolean;
 }
 
-/** 语音识别配置（VoiceSettings） */
+/** 语音识别配置（VoiceSettings）：provider 是 volcengine / local；本地模型用 local_tier */
 export interface VoiceCfg {
   provider: string;
   api_key: string;
   resource_id: string;
+  local_tier?: string;
+  local_dir?: string;
+  ort_lib?: string;
 }
 
 /** 通讯录条目（Contact：名字 + 电话邮箱明细；鸿蒙侧只给名字） */

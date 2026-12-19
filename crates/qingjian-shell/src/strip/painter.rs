@@ -2,6 +2,7 @@
 
 use qingjian_render::{FontLibrary, Frame as RenderFrame, Layout, Mode, Rendered, Renderer, Theme};
 
+use super::desktop::{DESKTOP_PAGE, DesktopMeta, desktop_frame, emoji_cells, total_pages};
 use super::{StripHit, StripMeta, has_emoji, preedit, rows};
 use crate::appearance;
 use crate::error::ShellError;
@@ -23,8 +24,8 @@ pub struct StripPainter {
     /// 最新一帧要画的内容。
     content: RenderFrame,
 
-    /// `content` 里有 emoji 的候选下标。
-    emoji: Vec<usize>,
+    /// `content` 里有 emoji 的候选（下标，文字）：渲染器画不出彩色 emoji，只画占位，壳按它补画。
+    emoji: Vec<(usize, String)>,
 
     /// 上次画的位图，等壳来拷。
     last: Option<Rendered>,
@@ -66,7 +67,7 @@ impl StripPainter {
             .iter()
             .enumerate()
             .filter(|(_, candidate)| has_emoji(&candidate.text))
-            .map(|(i, _)| i)
+            .map(|(i, candidate)| (i, candidate.text.clone()))
             .collect();
         let rows = rows(&frame.candidates, self.text_scale, |text, size| {
             self.renderer.measure_points(text, size)
@@ -134,8 +135,61 @@ impl StripPainter {
                 .preedit
                 .as_ref()
                 .map_or(0.0, |hit| hit.y + hit.height + offset.1 as f32),
-            emoji: self.emoji.clone(),
+            emoji: self.emoji.iter().map(|(index, _)| *index).collect(),
         };
+        self.last = Some(rendered);
+        Ok(meta)
+    }
+
+    /// 画最新一帧的桌面候选窗浮层（ohos M7.2）：同一份 `content.rows` 按页切片，竖排（缺省）
+    /// 或横排出一张候选窗位图。`highlighted` 是整份候选列表的绝对下标（不高亮传 `None`）；
+    /// `page` 从 0 起，超出按最后一页算。与候选条共用一个画笔与 `last` 位图，两种形态不会同时用。
+    pub fn paint_desktop(
+        &mut self,
+        vertical: bool,
+        highlighted: Option<usize>,
+        page: usize,
+        scale: f32,
+        dark: bool,
+    ) -> Result<DesktopMeta, ShellError> {
+        let start = page.min(total_pages(self.content.rows.len()) - 1) * DESKTOP_PAGE;
+        let frame = desktop_frame(&self.content, page, highlighted);
+        let layout = if vertical {
+            Layout::Vertical
+        } else {
+            Layout::Horizontal
+        };
+        let theme = if dark { &self.dark } else { &self.light };
+        let rendered = self.renderer.render(&frame, layout, theme, scale)?;
+        let offset = (rendered.content_x, rendered.content_y);
+        let background = theme.variable("surface").map_or(0, appearance::argb);
+        let mut meta = DesktopMeta {
+            width: rendered.pixmap.width(),
+            height: rendered.pixmap.height(),
+            background,
+            hits: rendered
+                .hits
+                .iter()
+                .filter_map(|region| StripHit::new(region, offset))
+                .collect(),
+            emoji: emoji_cells(&self.emoji, &rendered.words, start, offset),
+        };
+        // 竖排一行的空白处（候选词右边没有译文的那截）也要能点：候选命中区按内容宽度铺满。
+        // 有译文的命中区不扩，点击顺序仍是译文在前，点译文照样选译文。
+        if vertical {
+            let left = offset.0 as f32;
+            let right = left + rendered.content_width as f32;
+            for hit in &mut meta.hits {
+                if hit.sense.is_none() {
+                    hit.x = left;
+                    hit.width = (right - left).max(hit.width);
+                }
+            }
+        }
+        // 渲染器给的候选下标是页内的，折算成整份列表的绝对下标
+        for hit in &mut meta.hits {
+            hit.candidate += start;
+        }
         self.last = Some(rendered);
         Ok(meta)
     }
@@ -152,6 +206,55 @@ impl StripPainter {
                 true
             }
             None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{Frame, FrameCandidate};
+
+    fn emoji_frame() -> Frame {
+        Frame {
+            commit: String::new(),
+            replace: 0,
+            preedit: "kaixin".to_owned(),
+            preedit_cursor: 6,
+            preedit_pinned: (0, 0),
+            notice: String::new(),
+            pinyin_choices: Vec::new(),
+            candidates: vec![
+                FrameCandidate::plain("开心"),
+                FrameCandidate::plain("😄"),
+                FrameCandidate::plain("😊"),
+            ],
+            expression: false,
+            handwriting_status: String::new(),
+            single_chars: false,
+        }
+    }
+
+    /// 桌面候选窗要带要壳补画的 emoji：词文字矩形是位图像素、字号点与候选字一样大。
+    #[test]
+    fn desktop_meta_carries_the_emoji_cells() {
+        let Ok(mut painter) = StripPainter::new() else {
+            eprintln!("没有系统字体，跳过");
+            return;
+        };
+        painter.show(&emoji_frame());
+        let meta = painter.paint_desktop(true, Some(0), 0, 2.0, false).unwrap();
+        assert_eq!(
+            meta.emoji
+                .iter()
+                .map(|cell| cell.candidate)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        for cell in &meta.emoji {
+            assert!(cell.size > 0.0, "{cell:?}");
+            assert!(cell.width > 0.0 && cell.height > 0.0, "{cell:?}");
+            eprintln!("{cell:?}");
         }
     }
 }

@@ -8,6 +8,7 @@
  */
 import { preferences } from '@kit.ArkData';
 import { Context } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { ImeState } from './ImeState';
 import { DeviceKind } from './DeviceKind';
 import { InputOptionsJson } from './SettingsJson';
@@ -19,6 +20,10 @@ const STORE_NAME = 'qj_prefs';
 
 export class ImePrefs {
   private static store: preferences.Preferences | undefined = undefined;
+  /** init 传进来的上下文（reload 重新取盘用） */
+  private static context: Context | undefined = undefined;
+  /** 当前 store 是否走共享沙箱（reload 按同样方式删缓存重开） */
+  private static useGroup: boolean = false;
   /** 共享沙箱是否可用（决定设置页要不要提示「另一端不同步」） */
   public static shared: boolean = false;
   /** 设置写盘后的通知钩子：主应用与输入法扩展是两个进程，另一端要靠它知道设置变了
@@ -30,21 +35,59 @@ export class ImePrefs {
     if (ImePrefs.store !== undefined) {
       return;
     }
+    ImePrefs.context = context;
+    if (!ImePrefs.open()) {
+      return;
+    }
+    ImePrefs.loadIntoStorage();
+  }
+
+  /** 按共享沙箱优先、本沙箱兜底打开 prefs；拿不到返回 false */
+  private static open(): boolean {
+    const ctx = ImePrefs.context;
+    if (ctx === undefined) {
+      return false;
+    }
     try {
-      ImePrefs.store = preferences.getPreferencesSync(context, {
+      ImePrefs.store = preferences.getPreferencesSync(ctx, {
         name: STORE_NAME,
         dataGroupId: DATA_GROUP_ID
       });
+      ImePrefs.useGroup = true;
       ImePrefs.shared = true;
+      return true;
     } catch (err) {
       // data-group-id 还没批下来：退回本沙箱
       try {
-        ImePrefs.store = preferences.getPreferencesSync(context, { name: STORE_NAME });
+        ImePrefs.store = preferences.getPreferencesSync(ctx, { name: STORE_NAME });
+        ImePrefs.useGroup = false;
+        return true;
       } catch (inner) {
-        return;
+        return false;
       }
     }
-    ImePrefs.loadIntoStorage();
+  }
+
+  /**
+   * 丢掉进程内缓存的 prefs 重新读盘：主应用与输入法扩展各持一份缓存，另一端写盘后
+   * 本端必须重新打开才能读到新值（否则设置页改了语音识别，键盘端还拿着旧配置）。
+   */
+  public static reload(): void {
+    const ctx = ImePrefs.context;
+    if (ctx === undefined || ImePrefs.store === undefined) {
+      return;
+    }
+    try {
+      if (ImePrefs.useGroup) {
+        preferences.removePreferencesFromCacheSync(ctx, { name: STORE_NAME, dataGroupId: DATA_GROUP_ID });
+      } else {
+        preferences.removePreferencesFromCacheSync(ctx, { name: STORE_NAME });
+      }
+    } catch (err) {
+      // 删缓存失败也照常重开一次
+    }
+    ImePrefs.store = undefined;
+    ImePrefs.open();
   }
 
   /** 读出的值写进 AppStorage（UI 与引擎从那里取；缺省值与 ImeState.init 一致） */
@@ -60,6 +103,8 @@ export class ImePrefs {
     AppStorage.setOrCreate(ImeState.FULL_WIDTH, ImePrefs.fullWidthPunctuation());
     AppStorage.setOrCreate(ImeState.KEEP_CHINESE, ImePrefs.getBool('keepChinese', true));
     AppStorage.setOrCreate(ImeState.LEFT_HAND, ImePrefs.getBool('leftHand', false));
+    // 桌面常驻状态栏开关（缺省开）
+    AppStorage.setOrCreate(ImeState.STATUS_BAR, ImePrefs.getBool('statusBar', true));
     // 手写面板的田字参考格（A12，缺省开）
     AppStorage.setOrCreate(ImeState.HW_GRID, ImePrefs.getBool('hwGrid', true));
     // 键盘布局（中文基准形态）也持久化：九宫格收起 / 重启后还是九宫格（ImeState.init 在
@@ -69,11 +114,18 @@ export class ImePrefs {
     AppStorage.setOrCreate(ImeState.MODE, zhMode);
     AppStorage.setOrCreate(ImeState.PREV_MODE, zhMode);
     AppStorage.setOrCreate(ImeState.KB_SCALE, ImePrefs.getNumber('kbScale', 1));
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, ImePrefs.getBool('kbFloat', false));
+    // 九宫格靠左 / 靠右（宽屏留白的一侧双击切换；默认靠左）
+    AppStorage.setOrCreate(ImeState.NINE_SIDE, ImePrefs.nineSide());
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, ImePrefs.candidateScale());
     // 老版本保存的工具栏没有安全粘贴：升级后补到最前面，其余顺序不动
     const savedTools = ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS);
     if (savedTools.indexOf('safepaste') < 0) {
       savedTools.unshift('safepaste');
+    }
+    // 悬浮键盘也是后加的工具：补到末尾，老用户的工具栏也能直接点到
+    if (savedTools.indexOf('float') < 0) {
+      savedTools.push('float');
     }
     AppStorage.setOrCreate<string[]>(ImeState.TOOLS, savedTools);
   }
@@ -173,6 +225,9 @@ export class ImePrefs {
     if (key === ImeState.LEFT_HAND) {
       return 'leftHand';
     }
+    if (key === ImeState.STATUS_BAR) {
+      return 'statusBar';
+    }
     return '';
   }
 
@@ -265,6 +320,66 @@ export class ImePrefs {
   public static setKeyboardScale(scale: number): void {
     ImePrefs.setNumber('kbScale', scale);
     AppStorage.setOrCreate(ImeState.KB_SCALE, scale);
+  }
+
+  /** 悬浮键盘开关：面板形态由 PanelController 按它恢复 */
+  public static keyboardFloat(): boolean {
+    return ImePrefs.getBool('kbFloat', false);
+  }
+
+  public static setKeyboardFloat(on: boolean): void {
+    ImePrefs.setBool('kbFloat', on);
+    AppStorage.setOrCreate(ImeState.KB_FLOAT, on);
+  }
+
+  /** 是不是 2in1（自带实体键盘的 PC 形态）；取不到设备信息按否 */
+  public static is2in1(): boolean {
+    try {
+      return deviceInfo.deviceType === '2in1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** 监听物理键盘：2in1 缺省开（自带键盘就是主输入方式），手机 / 平板缺省关，设置页可改 */
+  public static physKeys(): boolean {
+    return ImePrefs.getBool('physKeys', ImePrefs.is2in1());
+  }
+
+  public static setPhysKeys(on: boolean): void {
+    ImePrefs.setBool('physKeys', on);
+  }
+
+  /** 九宫格靠左 / 靠右（'left' | 'right'）：宽屏留白的一侧双击切换，默认靠左 */
+  public static nineSide(): string {
+    return ImePrefs.getString('nineSide', 'left') === 'right' ? 'right' : 'left';
+  }
+
+  public static setNineSide(side: string): void {
+    const value = side === 'right' ? 'right' : 'left';
+    ImePrefs.setString('nineSide', value);
+    AppStorage.setOrCreate(ImeState.NINE_SIDE, value);
+  }
+
+  /** 悬浮键盘窗口位置（px）；没拖过返回 null */
+  public static floatPos(): [number, number] | null {
+    const json = ImePrefs.getString('floatPos', '');
+    if (json.length === 0) {
+      return null;
+    }
+    try {
+      const arr = JSON.parse(json) as number[];
+      if (arr.length === 2 && Number.isFinite(arr[0]) && Number.isFinite(arr[1])) {
+        return [arr[0], arr[1]];
+      }
+    } catch (err) {
+      // 坏数据当没存过
+    }
+    return null;
+  }
+
+  public static setFloatPos(x: number, y: number): void {
+    ImePrefs.setString('floatPos', JSON.stringify([Math.round(x), Math.round(y)]));
   }
 
   public static tools(): string[] {
@@ -430,6 +545,38 @@ export class ImePrefs {
     ImePrefs.setString('voiceResourceId', resourceId);
   }
 
+  /** 只改识别方式（保留密钥与资源 ID）；本地模型装好后自动写 local */
+  public static setVoiceProvider(provider: string): void {
+    ImePrefs.setString('voiceProvider', provider);
+  }
+
+  /** 本地模型当前档位：160ms（低延迟，缺省，随包自带）/ 480ms（高准确率） */
+  public static voiceLocalTier(): string {
+    return ImePrefs.getString('voiceLocalTier', '160ms');
+  }
+
+  public static setVoiceLocalTier(tier: string): void {
+    ImePrefs.setString('voiceLocalTier', tier);
+  }
+
+  /** 本地模型是否已装好（安装完成写 1；删掉模型写 0，入口据此提示重新下载） */
+  public static voiceLocalReady(): boolean {
+    return ImePrefs.getBool('voiceLocalReady', false);
+  }
+
+  public static setVoiceLocalReady(on: boolean): void {
+    ImePrefs.setBool('voiceLocalReady', on);
+  }
+
+  /** 本地模型目录绝对路径（主应用装好模型后写，输入法扩展按它加载，不猜沙箱路径） */
+  public static voiceLocalDir(): string {
+    return ImePrefs.getString('voiceLocalDir', '');
+  }
+
+  public static setVoiceLocalDir(dir: string): void {
+    ImePrefs.setString('voiceLocalDir', dir);
+  }
+
   /** Wi-Fi 下才用云端 */
   public static cloudWifiOnly(): boolean {
     return ImePrefs.getBool('cloudWifiOnly', false);
@@ -437,5 +584,28 @@ export class ImePrefs {
 
   public static setCloudWifiOnly(on: boolean): void {
     ImePrefs.setBool('cloudWifiOnly', on);
+  }
+
+  // ---------- 桌面常驻状态栏位置（px，拖动后落盘） ----------
+
+  /** 读回状态栏上次位置；没存过返回 null（调用方给默认落点） */
+  public static statusBarPos(): [number, number] | null {
+    const json = ImePrefs.getString('statusBarPos', '');
+    if (json.length === 0) {
+      return null;
+    }
+    try {
+      const arr = JSON.parse(json) as number[];
+      if (arr.length === 2 && Number.isFinite(arr[0]) && Number.isFinite(arr[1])) {
+        return [arr[0], arr[1]];
+      }
+    } catch (err) {
+      // 坏数据当没存过
+    }
+    return null;
+  }
+
+  public static setStatusBarPos(x: number, y: number): void {
+    ImePrefs.setString('statusBarPos', JSON.stringify([Math.round(x), Math.round(y)]));
   }
 }

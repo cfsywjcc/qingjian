@@ -42,6 +42,8 @@ export struct HandwritePanel {
   @State private modelReady: boolean = false;
   /** ⌫ 长按连删（同符号面板） */
   private delRepeat: KeyRepeat = new KeyRepeat();
+  /** 这次按住开始时还有笔迹：长按只删笔迹，删完不再连删已上屏的字 */
+  private strokeHoldGuard: boolean = false;
 
   aboutToAppear(): void {
     this.modelReady = ImeSession.handwritePrepare();
@@ -101,6 +103,9 @@ export struct HandwritePanel {
   /** 退格键：有笔迹先删最后一笔并重识别剩余笔迹；笔迹删完了才退格删上屏的字。
    *  repeat 是长按连发（交给引擎时跳过成对符号删除）。 */
   private backspaceOrStroke(repeat: boolean = false): void {
+    if (repeat && this.strokeHoldGuard && this.strokes.length === 0) {
+      return;
+    }
     if (this.strokes.length > 0) {
       this.strokes.pop();
       this.current = null;
@@ -214,6 +219,8 @@ export struct HandwritePanel {
         return;
       }
       if (event.type === TouchType.Down) {
+        this.strokeHoldGuard = this.strokes.length > 0;
+        ImeSession.beginDeleteHold();
         repeat.start((): void => {
           onTap();
         });
@@ -223,6 +230,8 @@ export struct HandwritePanel {
         if (event.type === TouchType.Up && !repeat.fired) {
           onTap();
         }
+        this.strokeHoldGuard = false;
+        ImeSession.endDeleteHold();
         repeat.fired = false;
       }
     })

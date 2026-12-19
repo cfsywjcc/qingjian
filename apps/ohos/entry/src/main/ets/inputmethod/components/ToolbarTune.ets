@@ -3,7 +3,7 @@
  * 改动直接写 AppStorage 的 TOOLS，工具栏即时生效。
  */
 import { ImeSession } from '../model/ImeSession';
-import { ALL_TOOLS, ImeState, ToolDef, toolIcon, toolLabel } from '../model/ImeState';
+import { ALL_TOOLS, ImeState, ToolDef, toolGlyph, toolIcon, toolLabel } from '../model/ImeState';
 import { PanelHead } from './PanelHead';
 
 @Component
@@ -30,10 +30,19 @@ export struct ToolbarTune {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
     Stack({ alignContent: Alignment.TopEnd }) {
       Column() {
-        SymbolGlyph(toolIcon(id))
-          .fontSize(23)
-          .fontColor([this.palText])
-          .height(26)
+        if (toolGlyph(id).length > 0) {
+          // 没有合适内置符号的工具用文字字形（悬浮）
+          Text(toolGlyph(id))
+            .fontSize(18)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.palText)
+            .height(26)
+        } else {
+          SymbolGlyph(toolIcon(id))
+            .fontSize(23)
+            .fontColor([this.palText])
+            .height(26)
+        }
         Text(toolLabel(id))
           .fontSize(11)
           .fontColor(this.palText)

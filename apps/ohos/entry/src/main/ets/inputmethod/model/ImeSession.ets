@@ -12,17 +12,24 @@ import { ImeEngine } from './ImeEngine';
 import { ImePrefs } from './ImePrefs';
 import { NativeFrame } from './Native';
 import { PanelController } from './PanelController';
+import { PhysicalDevice } from './PhysicalDevice';
 import { Palette } from './Palette';
 import { ClipboardStore, PhraseStore } from './PanelStores';
 import { CloudCfg, VoiceCfg } from './SettingsJson';
 import { SecretStore } from './SecretStore';
 import { ShuangpinKeys } from './ShuangpinKeys';
 import { StripRenderer } from './StripRenderer';
+import { DesktopRenderer } from './DesktopRenderer';
+import { KeyFeedback } from './KeyFeedback';
+import { LocalVoiceStateFile } from './LocalVoiceState';
+import { Recorder } from './Recorder';
 
 export class ImeSession {
   /** 九宫格方案在引擎里的开关缓存：null 是未知（进程启动 / 会话复位后），强制下发一次；
    *  复位只改 MODE 不碰引擎，不置回 null 的话引擎与键面会一直失步 */
   private static nineSynced: boolean | null = null;
+  /** 删除键这次按住开始时正在组字：长按只删组字，删完就停，不许继续删输入框里已上屏的字 */
+  private static deleteHoldGuard: boolean = false;
 
   /** 设置变更的公共事件名（自定义事件，同 bundle 内发布订阅不需要权限） */
   private static readonly SETTINGS_EVENT: string = 'qingjian.settings_changed';
@@ -30,6 +37,14 @@ export class ImeSession {
   private static settingsNotifyTimer: number = -1;
   /** 订阅只挂一次：两个进程的 init 可能被调多次 */
   private static settingsSubscribed: boolean = false;
+
+  /** 同步引擎的那一批帧（setOptions / setEnglishMode / setNineKey 等）不带真实输入，
+   *  即使帧里因联想带候选也不许点亮桌面浮层——会话一建立就冒候选窗就是它引起的。
+   *  syncEngine 全过程中为真，真实按键路径为假 */
+  private static desktopRevealMuted: boolean = false;
+
+  /** 上次交给引擎的语音配置（JSON）；同一份不重建识别方（见 applyCloudVoice） */
+  private static appliedVoice: string = '';
 
   /** 注册会话复位；在 InputMethodService.onCreate 里调用 */
   public static init(): void {
@@ -41,6 +56,11 @@ export class ImeSession {
       ImeSession.nineSynced = null;
       ImeEngine.reset();
       StripRenderer.clear();
+      DesktopRenderer.clear();
+      // 复位后键面回 baseMode（可能是九宫格）：这时没有组句，补一次九键对齐。
+      // 别留到下一次 setMode——那时往往正在组句，下发那一帧会按「方案切换」把拼音
+      // 原样上屏、候选清空（展开列表空白就是它）
+      ImeSession.syncNineKey();
     };
     PanelController.startHook = (): void => {
       ImeSession.syncEngine();
@@ -93,6 +113,12 @@ export class ImeSession {
     if (!ImeEngine.ready()) {
       return;
     }
+    // 另一端进程（主应用设置页）可能刚写盘：重读 prefs，别拿旧缓存同步
+    ImePrefs.reload();
+    // 「监听物理键盘」可能刚被改过（另一端广播过来）：重新判定实体键盘，面板形态随之跟上
+    void PhysicalDevice.refresh();
+    // 这一批帧不是真实输入：期间压住桌面浮层显隐，避免会话一建立就冒空候选窗
+    ImeSession.desktopRevealMuted = true;
     // 全角标点键面跟设置走（主应用里改过开关后，广播同步到这里要刷新键面）
     AppStorage.setOrCreate(ImeState.FULL_WIDTH, ImePrefs.fullWidthPunctuation());
     ImeSession.applyOptions();
@@ -120,6 +146,7 @@ export class ImeSession {
     ImeSession.applyCloudVoice();
     StripRenderer.setAppearance(ImePrefs.theme(), ImePrefs.candidateScale());
     StripRenderer.update();
+    ImeSession.desktopRevealMuted = false;
   }
 
   /** 外观页改主题 / 候选字号后立刻同步键盘配色与候选条，不等下一次输入 */
@@ -174,6 +201,8 @@ export class ImeSession {
 
     const voiceKey = await SecretStore.get(SecretStore.VOICE_KEY);
     const provider = ImePrefs.voiceProvider();
+    // 主应用与输入法扩展没共享沙箱时 prefs 不通：以 dataDir 里的状态文件为准（主应用设置页写）
+    const fileState = ImeEngine.dataDir.length > 0 ? LocalVoiceStateFile.read(ImeEngine.dataDir) : null;
     let voice: VoiceCfg | null = null;
     if (provider === 'volcengine' && voiceKey !== null && voiceKey.length > 0) {
       voice = {
@@ -181,8 +210,33 @@ export class ImeSession {
         api_key: voiceKey,
         resource_id: ImePrefs.voiceResourceId()
       };
+    } else if (provider === 'local' && ImePrefs.voiceLocalReady()) {
+      // 模型目录由内核按 local_dir 绝对路径找；ONNX Runtime 动态库随 HAP 的 libs 打进进程，内核自己定位
+      voice = {
+        provider: 'local',
+        api_key: '',
+        resource_id: '',
+        local_tier: ImePrefs.voiceLocalTier(),
+        local_dir: ImePrefs.voiceLocalDir()
+      };
+    } else if (provider !== 'volcengine' && fileState !== null && fileState.enabled) {
+      const tier = fileState.tier;
+      const dir = fileState.dir.length > 0 ? fileState.dir : `${ImeEngine.dataDir}/models/asr/${tier}`;
+      voice = {
+        provider: 'local',
+        api_key: '',
+        resource_id: '',
+        local_tier: tier,
+        local_dir: dir
+      };
     }
-    ImeEngine.setVoice(voice);
+    // 配置没变、识别方还在加载或已就绪：不重建。syncEngine 每次 inputStart 都走这里，
+    // 重建会再起一个后台加载线程，切几次输入框就有好几份模型同时加载（本地 ASR 尤其重）。
+    const json = voice === null ? '' : JSON.stringify(voice);
+    if (json !== ImeSession.appliedVoice || !(ImeEngine.voiceAvailable() || ImeEngine.voiceLoading())) {
+      ImeSession.appliedVoice = json;
+      ImeEngine.setVoice(voice);
+    }
   }
 
   /** 云联想结果轮询（停键后的防抖由引擎负责；有新帧就翻给界面） */
@@ -302,6 +356,36 @@ export class ImeSession {
     const frame = ImeEngine.push(ch.toLowerCase());
     if (frame === null) {
       // 引擎没装好：字母原样上屏
+      ImeSession.commit(ch.toLowerCase());
+      return;
+    }
+    ImeSession.applyFrame(frame);
+  }
+
+  /**
+   * 物理键盘字母：大小写由本次按键的 unicodeChar + Shift/CapsLock 决定，不走软键盘大写键状态。
+   * 大写字母在中文态不进拼音（Shift/CapsLock 就是要直接出大写），英文态也直接上屏保留大小写；
+   * 只有小写字母在英文态进引擎出英文词候选、中文态进引擎组拼音。
+   * 这样 CapsLock 锁定态能连续出大写、Shift+字母出大写，不再被 inputChar 的 explicit 逻辑压回小写。
+   */
+  public static inputPhysicalChar(ch: string, upper: boolean): void {
+    ImeSession.exitNotice();
+    if (upper) {
+      // 只有大写要另起一段：先把当前组句按首选上屏，别把大写字母并进拼音串。
+      // 小写必须原样接进组句——之前不判 upper 就 select(0)，每敲一个字母都把上一位的
+      // 首选上屏了（「每输入一个字母都自动上屏」的根因）。
+      if (ImeState.hasComposition()) {
+        ImeSession.applyFrame(ImeEngine.select(0));
+      }
+      ImeSession.commit(ch.toUpperCase());
+      return;
+    }
+    if (!ImeEngine.ready()) {
+      ImeSession.commit(ch);
+      return;
+    }
+    const frame = ImeEngine.push(ch.toLowerCase());
+    if (frame === null) {
       ImeSession.commit(ch.toLowerCase());
       return;
     }
@@ -465,6 +549,14 @@ export class ImeSession {
    *  不然第一下退格「删不掉」、只把联想收了）；电话邮箱 / 「撤销」这类补全先只收起，不动输入框（同安卓）。
    *  组句外刚补完一对时（光标前后正是这一对）连右半边一起删（同安卓）。 */
   public static backspace(repeat: boolean = false): void {
+    // 语音输入待上屏时：删除键先撤回语音（不删输入框文字）；撤回后长按也不再连删
+    if (ImeSession.withdrawVoice()) {
+      return;
+    }
+    // 长按删除只清组字（拼音等）：组字删完就停，不接着删输入框里已上屏的文本
+    if (ImeSession.deleteHoldGuard && !ImeState.hasComposition()) {
+      return;
+    }
     ImeSession.exitNotice();
     if (!ImeState.hasComposition()) {
       if (ImeEngine.ready() && ImeEngine.hasFollowUps()) {
@@ -681,12 +773,25 @@ export class ImeSession {
     }
     AppStorage.setOrCreate(ImeState.MODE, mode);
     AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
-    ImeSession.syncNineKey();
+    // 只有「键位形态之间」真的换了才动引擎的九键开关（26 键 ⇄ 九宫格 ⇄ 数字九宫格）。
+    // 展开 / 符号 / 剪贴板这类面板形态不动键位，不能顺手下发——nineSynced 未知时那一帧
+    // 是真操作，会按「方案切换」把正在组的拼音原样上屏、候选清空（第一次点「更多」列表空白就是它）
+    if (ImeSession.isLayoutMode(cur) && ImeSession.isLayoutMode(mode)
+      && (cur === ImeState.MODE_NINE) !== (mode === ImeState.MODE_NINE)) {
+      ImeSession.syncNineKey();
+    }
     PanelController.applyKeyboardScale();
+  }
+
+  /** 会决定键位的形态：26 键 / 九宫格 / 数字九宫格；其余都是不动键位的覆盖面板 */
+  private static isLayoutMode(mode: string): boolean {
+    return mode === ImeState.MODE_QWERTY || mode === ImeState.MODE_NINE
+      || mode === ImeState.MODE_NUMBER;
   }
 
   /** 面板返回键：回进入前的键盘形态 */
   public static backToPrevMode(): void {
+    const cur = ImeState.mode();
     let prev = AppStorage.get<string>(ImeState.PREV_MODE) ?? ImeState.MODE_QWERTY;
     // 26 键符号键盘不作为面板的返回目标（跳过回 26 键）；数字九宫格要保留
     if (prev !== ImeState.MODE_QWERTY && prev !== ImeState.MODE_NINE
@@ -701,7 +806,11 @@ export class ImeSession {
         AppStorage.get<string>(ImeState.PAD_BASE) ?? ImeState.MODE_QWERTY);
     }
     AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
-    ImeSession.syncNineKey();
+    // 同 setMode：两类键位形态之间才下发九键帧，面板 ⇄ 键盘别把组句上屏掉
+    if (ImeSession.isLayoutMode(cur) && ImeSession.isLayoutMode(prev)
+      && (cur === ImeState.MODE_NINE) !== (prev === ImeState.MODE_NINE)) {
+      ImeSession.syncNineKey();
+    }
     PanelController.applyKeyboardScale();
   }
 
@@ -782,9 +891,9 @@ export class ImeSession {
     ImeSession.setMode(ImeState.MODE_SETTINGS);
   }
 
-  /** 语音入口（工具栏 / 底部话筒，M6）：配好识别服务进语音面板，没配走提示条 */
+  /** 语音入口（工具栏 / 底部话筒，M6）：配好识别服务（或本地模型还在后台加载）进语音面板，没配走提示条 */
   public static openVoice(): void {
-    if (ImeEngine.voiceAvailable()) {
+    if (ImeEngine.voiceAvailable() || ImeEngine.voiceLoading()) {
       ImeSession.setMode(ImeState.MODE_VOICE);
     } else {
       ImeSession.setMode(ImeState.MODE_VOICE_NOTICE);
@@ -794,6 +903,92 @@ export class ImeSession {
   /** 语音识别出的一段文字上屏（VoicePanel 发送） */
   public static commitVoiceText(text: string): void {
     ImeSession.applyFrame(ImeEngine.commitVoice(text));
+  }
+
+  /** 删除键按下时登记：这次按住开始时有没有组字（长按只删组字，删完不碰已上屏文本） */
+  public static beginDeleteHold(): void {
+    ImeSession.deleteHoldGuard = ImeState.hasComposition();
+  }
+
+  /** 删除键抬手 / 取消：解除长按组字保护 */
+  public static endDeleteHold(): void {
+    ImeSession.deleteHoldGuard = false;
+  }
+
+  /** 有语音输入待上屏（正在录或收尾等最终结果） */
+  public static voicePending(): boolean {
+    return Recorder.pending();
+  }
+
+  /**
+   * 撤回进行中的语音输入：丢掉当前待上屏内容、不删输入框已有文字；
+   * 停在当前界面（语音面板留在面板里，长按空格的临时层收起）。
+   * 没有语音待上屏返回 false（调用方继续按普通删除处理）。
+   */
+  public static withdrawVoice(): boolean {
+    if (!Recorder.pending()) {
+      return false;
+    }
+    Recorder.cancel();
+    ImeSession.hideHoldVoice();
+    return true;
+  }
+
+  /** 隐藏长按空格临时语音层 */
+  private static hideHoldVoice(): void {
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_ACTIVE, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_CANCEL, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_TEXT, '');
+  }
+
+  /**
+   * 长按空格进入临时语音模式：开始录音但不切面板（键盘保持挂载，手指移动/抬起还归空格键处理）。
+   * 实时结果写 AppStorage 的 VOICE_HOLD_TEXT；松手后由 finishHoldVoice 收尾并在最终结果回来时上屏。
+   */
+  public static startHoldVoice(): void {
+    if (!ImeEngine.voiceAvailable()) {
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_ACTIVE, true);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_CANCEL, false);
+    AppStorage.setOrCreate(ImeState.VOICE_HOLD_TEXT, '');
+    Recorder.start((kind: string, text: string): void => {
+      if (kind === 'partial') {
+        if (AppStorage.get<boolean>(ImeState.VOICE_HOLD_ACTIVE) === true) {
+          AppStorage.setOrCreate(ImeState.VOICE_HOLD_TEXT, text);
+        }
+      } else if (kind === 'final') {
+        ImeSession.hideHoldVoice();
+        if (text.length > 0) {
+          ImeSession.commitVoiceText(text);
+        }
+      } else {
+        ImeSession.hideHoldVoice();
+      }
+    }).then((ok: boolean): void => {
+      if (!ok) {
+        ImeSession.hideHoldVoice();
+      }
+    });
+  }
+
+  /** 按住空格时滑动：true 是选到「撤回输入」区（松手撤销这段语音） */
+  public static setHoldVoiceCancel(cancel: boolean): void {
+    if (AppStorage.get<boolean>(ImeState.VOICE_HOLD_ACTIVE) === true) {
+      AppStorage.setOrCreate(ImeState.VOICE_HOLD_CANCEL, cancel);
+    }
+  }
+
+  /** 松开空格（非撤回区）：隐藏临时语音层、停录收尾，最终结果回来上屏（键盘立刻恢复） */
+  public static finishHoldVoice(): void {
+    ImeSession.hideHoldVoice();
+    Recorder.finish();
+  }
+
+  /** 松在撤回区：丢掉这段录音不上屏 */
+  public static cancelHoldVoice(): void {
+    ImeSession.hideHoldVoice();
+    Recorder.cancel();
   }
 
   /** 快捷翻译入口（工具栏「翻译」，M6）：配好云端进翻译条，没配走提示条 */
@@ -940,12 +1135,50 @@ export class ImeSession {
       // 底栏出现 / 消失要连着面板高度与键盘扣高一起变
       PanelController.applyKeyboardScale();
     }
+    if (key === ImeState.STATUS_BAR) {
+      // 桌面常驻状态栏开关：立即显隐，不等下次会话
+      PanelController.syncStatusBar();
+    }
   }
 
   /** 开源鸿蒙适配开关（设置页直接设值，不翻转）：底栏出现 / 消失连着面板高度一起变 */
   public static setFullFit(on: boolean): void {
     ImePrefs.toggleFlagTo(ImeState.FULL_FIT, on);
     PanelController.applyKeyboardScale();
+  }
+
+  /** 桌面常驻状态栏开关（设置页直接设值）：写盘并立即显隐 */
+  public static setStatusBar(on: boolean): void {
+    ImePrefs.toggleFlagTo(ImeState.STATUS_BAR, on);
+    PanelController.syncStatusBar();
+  }
+
+  /** 监听物理键盘开关（设置页直接设值）：写盘并重新判定实体键盘状态，
+   *  面板在桌面候选窗与软键盘之间立刻切换（关掉时按键全部冒泡给应用）。 */
+  public static setPhysicalKeys(on: boolean): void {
+    ImePrefs.setPhysKeys(on);
+    void PhysicalDevice.refresh();
+  }
+
+  /** 中文标点全角开关：写盘 + 刷键面 + 同步引擎 punctuate 选项，状态栏与设置页共用 */
+  public static setFullWidthPunctuation(on: boolean): void {
+    ImePrefs.setFullWidthPunctuation(on);
+    ImeSession.applyOptions();
+  }
+
+  /** 悬浮键盘开关（工具栏「悬浮」）：面板切成可拖动的悬浮窗，再点一次回固定键盘 */
+  public static toggleFloat(): void {
+    PanelController.setFloating(!(AppStorage.get<boolean>(ImeState.KB_FLOAT) ?? false));
+  }
+
+  /** 九宫格靠边：宽屏留白的那一侧双击切换（默认靠左），写盘并轻震一下 */
+  public static setNineSide(side: string): void {
+    const next = side === 'right' ? 'right' : 'left';
+    if ((AppStorage.get<string>(ImeState.NINE_SIDE) ?? 'left') === next) {
+      return;
+    }
+    ImePrefs.setNineSide(next);
+    KeyFeedback.tap(false);
   }
 
   // ---------- 工具栏 ----------
@@ -1072,7 +1305,15 @@ export class ImeSession {
     PhraseStore.remove(index);
   }
 
-  /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与候选条位图 */
+  /** 当前面板是不是桌面候选窗形态：物理键盘连着、且用户没从状态栏临时切到软键盘。
+   *  软键盘临时态（SOFT_KB_FORCED）画的是键盘与候选条，帧必须走 StripRenderer，
+   *  否则只刷了看不见的桌面浮层，候选条没有位图、看着就是「打不出字」。 */
+  private static desktopView(): boolean {
+    return (AppStorage.get<boolean>(ImeState.PHYS_KB) ?? false)
+      && !(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false);
+  }
+
+  /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与位图 */
   private static applyFrame(frame: NativeFrame | null): void {
     if (frame === null) {
       return;
@@ -1084,9 +1325,22 @@ export class ImeSession {
       PanelController.insertText(frame.commit);
     }
     ImeState.applyFrame(frame);
-    // 新一帧的高亮回到首选（0）：位图重画时首选套品牌浅底
-    StripRenderer.resetHighlight();
-    StripRenderer.update();
+    if (ImeSession.desktopView()) {
+      // 桌面形态（M7.2）：候选窗浮层刷位图、面板贴新尺寸；候选条位图不用
+      DesktopRenderer.update();
+      PanelController.syncDesktopSize();
+      // 显隐由内容统一驱动：有组字或候选就显示，都空了就自己收起。
+      // 会话起始的同步帧不点亮（mute），真实按键帧照常——修「没输入就出现 / 消失后出不来」
+      if (!ImeSession.desktopRevealMuted) {
+        const reveal = ImeState.hasComposition()
+          || (AppStorage.get<boolean>(ImeState.HAS_CANDIDATES) ?? false);
+        PanelController.ensureDesktopVisible(reveal);
+      }
+    } else {
+      // 新一帧的高亮回到首选（0）：位图重画时首选套品牌浅底
+      StripRenderer.resetHighlight();
+      StripRenderer.update();
+    }
   }
 
   /** 上屏并收尾：组字串、候选清空（面板与英文态直上用，不经引擎） */

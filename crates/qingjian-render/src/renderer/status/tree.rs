@@ -31,6 +31,7 @@ impl Renderer {
             text: self.stage.text(),
             cell_nodes: Vec::new(),
             candidate_nodes: Vec::new(),
+            word_nodes: Vec::new(),
             sense_nodes: Vec::new(),
             action_nodes: Vec::new(),
             preedit_node: None,

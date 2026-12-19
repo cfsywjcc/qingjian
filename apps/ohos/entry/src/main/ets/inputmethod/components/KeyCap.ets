@@ -5,7 +5,8 @@
  * 气泡：按下放大显示（同安卓 KeyPainter.drawBubble）；有候选的键长按 350ms 弹
  * 横排候选气泡（同安卓 ChoicePopup），左右滑选、抬手上屏那一项。
  * 手势：按住后直接滑动是挪光标（横滑左右、竖滑上下，长按到点之前起判）；
- * 长按到点弹气泡后再滑才是选气泡里的字符。
+ * 在键上往上一划（斜着划也算）是上滑输入：上屏键面角标 / 提示的备选字符（如 u→7、v→_），
+ * 不出键本身也不算挪光标；长按到点弹气泡后再滑才是选气泡里的字符。
  */
 import { KeyAct, KeyDef, KeyStyle, fireKey } from '../data/KeyLayout';
 import { ImeState } from '../model/ImeState';
@@ -14,6 +15,7 @@ import { ChoicePopup } from '../model/ChoicePopup';
 import { KeyRepeat } from '../model/KeyRepeat';
 import { ShuangpinKeys, SpCap } from '../model/ShuangpinKeys';
 import { KeyFeedback } from '../model/KeyFeedback';
+import { ImeEngine } from '../model/ImeEngine';
 
 /** 长按弹气泡的时长（ms），同安卓 LONG_PRESS_MS */
 const LONG_PRESS_MS: number = 350;
@@ -23,9 +25,18 @@ const CHOICE_SLOT_W: number = 40;
 const CHOICE_H: number = 52;
 /** 直接滑动挪光标的起判位移（vp） */
 const DRAG_SLOP: number = 12;
+/** 上滑输入判定的起判位移（vp）：按下附近的抖动不算方向（同安卓 TRACK_SLOP） */
+const FLICK_SLOP: number = 10;
+/** 往上划过这么远（vp）算上滑输入，抬手出备选字符（同安卓 FLICK_DP） */
+const FLICK_UP: number = 18;
+/** 上滑扇形斜率：横向位移 ≤ 向上位移 × 此值（约偏离竖直 50°，单手斜着划也算，同安卓 FLICK_SLOPE） */
+const FLICK_SLOPE: number = 1.2;
 /** 每挪一格光标要滑过的位移（vp）：横向、竖向分开 */
 const DRAG_STEP_H: number = 12;
 const DRAG_STEP_V: number = 18;
+/** 按住空格说话时，手指上滑 / 左滑多远算选到「撤回输入」 */
+const VOICE_CANCEL_UP: number = 44;
+const VOICE_CANCEL_LEFT: number = 90;
 
 @Component
 export struct KeyCap {
@@ -38,6 +49,12 @@ export struct KeyCap {
   cursorDrag: boolean = true;
   /** 本键左边缘在面板内的 x（长按气泡贴边夹紧用） */
   panelLeft: number = 0;
+  /** 点击热区在键面四周外扩的宽度（vp）：键距、行间与行缩进都并进热区，键与键之间不再有死区。
+   *  只放大响应区域，键面（宽 w / 高 h、圆角、底影）与排版一概不动。 */
+  hitL: number = 0;
+  hitR: number = 0;
+  hitT: number = 0;
+  hitB: number = 0;
   @State press: boolean = false;
   /** 长按候选气泡是否弹出 */
   @State choiceShown: boolean = false;
@@ -72,16 +89,40 @@ export struct KeyCap {
   private choice: ChoicePopup = new ChoicePopup();
   /** 长按定时器（抬起 / 滑动超阈值就取消） */
   private holdTimer: number = -1;
+  /** 空格长按已进语音：抬手不再上屏空格 */
+  private voiceHeld: boolean = false;
+  /** 按住空格临时语音进行中（手指还按着） */
+  private voiceHolding: boolean = false;
+  /** 临时语音：手指已滑进「撤回输入」区 */
+  private voiceCancelArm: boolean = false;
+  /** 删除键按下时语音有待上屏：这次按住只撤回语音，不进连删 */
+  private delVoice: boolean = false;
+  private delVoiceDone: boolean = false;
   /** 按下位置与是否滑走了：滑走的（比如从键上起手滑左列）不触发按键 */
   private downX: number = 0;
   private downY: number = 0;
   private moved: boolean = false;
   /** 长按气泡的槽宽：两字符的成对符（“” "" ''）按最长候选加宽 */
   private choiceSlotW: number = CHOICE_SLOT_W;
+  /** 上滑输入的备选字符：键面顶部提示（符号）优先，其次左上角标（数字）；空表示不参与上滑 */
+  private flickText: string = '';
+  /** 上滑判定的按下坐标（相对键左上角，vp） */
+  private flickX: number = 0;
+  private flickY: number = 0;
+  /** 手指仍在按键向上的扇形里（偏出就作废这一笔上滑） */
+  private flickOk: boolean = false;
+  /** 上划距离够了：抬手输入备选字符而不是键本身 */
+  private flickArmed: boolean = false;
 
   aboutToDisappear(): void {
     this.repeat.stop();
     this.cancelHold();
+    if (this.voiceHolding) {
+      this.voiceHolding = false;
+      ImeSession.cancelHoldVoice();
+    }
+    ImeSession.endDeleteHold();
+    this.voiceHeld = false;
   }
 
   private baseColor(): ResourceColor {
@@ -121,8 +162,20 @@ export struct KeyCap {
     return this.press && this.popup && !this.choiceShown && this.poppable();
   }
 
-  /** 单字气泡里显示的字符：就是本键（滑动是挪光标，不再换字符） */
+  /** 上滑输入的备选字符：取键面顶部居中提示（二三排符号）或左上角标（首排数字 / 九宫格数字）；
+   *  都没有（空格、删除、功能键等）返回空串，这个键不做上滑输入 */
+  private flickChar(): string {
+    if (this.k.hint.length > 0) {
+      return this.k.hint;
+    }
+    return this.k.sub;
+  }
+
+  /** 单字气泡里显示的字符：上滑够距离时改显备选字符，否则就是本键 */
   private bubbleText(): string {
+    if (this.flickArmed && this.flickText.length > 0) {
+      return this.flickText;
+    }
     return this.capText(this.k);
   }
 
@@ -182,6 +235,23 @@ export struct KeyCap {
     this.choiceIndex = this.choice.highlight;
   }
 
+  /** 空格长按到点：可用就进临时语音（按住说话、松手上屏），还没就绪 / 没配走原入口；
+   *  手指还按着，抬手不再上屏空格。滑走（挪光标）的键 cancelHold 已经取消，到不了这里。 */
+  private openVoiceHold(): void {
+    if (!this.press || this.moved) {
+      return;
+    }
+    this.voiceHeld = true;
+    KeyFeedback.hold();
+    if (ImeEngine.voiceAvailable()) {
+      this.voiceHolding = true;
+      this.voiceCancelArm = false;
+      ImeSession.startHoldVoice();
+      return;
+    }
+    ImeSession.openVoice();
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       // 主内容：中英键（两行叠放）/ 图标 / 文本
@@ -195,6 +265,19 @@ export struct KeyCap {
             .fontColor(!this.chinese ? this.palBrand : this.palGloss)
         }
         .alignItems(HorizontalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      } else if (this.k.act === KeyAct.SPACE && this.k.label === '青简') {
+        // 空格键：青简文字旁边带一个语音图标（提示长按说话）
+        Row({ space: 3 }) {
+          Text(this.capText(this.k))
+            .fontSize(18 * this.k.fontScale)
+            .fontColor(this.inkColor())
+            .maxLines(1)
+          SymbolGlyph($r('sys.symbol.mic'))
+            .fontSize(13)
+            .fontColor([this.inkColor()])
+        }
+        .alignItems(VerticalAlign.Center)
         .justifyContent(FlexAlign.Center)
       } else if (this.k.icon !== undefined) {
         if (this.k.act === KeyAct.SHIFT && this.shift > 0 && this.k.iconFill !== undefined) {
@@ -300,6 +383,13 @@ export struct KeyCap {
     .width(this.w)
     .height(this.h)
     .clip(false)
+    // 热区外扩：键距与行缩进上的点按落到本键，键面大小与位置不变
+    .responseRegion({
+      x: -this.hitL,
+      y: -this.hitT,
+      width: this.w + this.hitL + this.hitR,
+      height: this.h + this.hitT + this.hitB
+    })
     // 按下时把整个键提到同排之上：气泡浮在键外，不这么做会被相邻键盖住
     .zIndex(this.press || this.choiceShown ? 10 : 0)
     .backgroundColor(this.press ? this.pressedColor() : this.baseColor())
@@ -318,6 +408,11 @@ export struct KeyCap {
         KeyFeedback.tap(this.k.act === KeyAct.BACKSPACE);
         this.press = true;
         this.moved = false;
+        this.voiceHeld = false;
+        this.voiceHolding = false;
+        this.voiceCancelArm = false;
+        this.delVoice = false;
+        this.delVoiceDone = false;
         this.dragging = false;
         this.dragAxis = 0;
         this.accX = 0;
@@ -326,10 +421,28 @@ export struct KeyCap {
         this.downY = t === undefined ? 0 : t.y;
         this.lastX = this.downX;
         this.lastY = this.downY;
+        this.flickText = this.flickChar();
+        this.flickX = this.downX;
+        this.flickY = this.downY;
+        this.flickOk = this.flickText.length > 0;
+        this.flickArmed = false;
         if (this.k.act === KeyAct.BACKSPACE) {
-          this.repeat.start((): void => {
-            fireKey(this.k);
-          });
+          this.delVoice = ImeSession.voicePending();
+          ImeSession.beginDeleteHold();
+          if (this.delVoice) {
+            // 有语音待上屏：这次按住只撤回语音一次；长按连发不再进删除模式
+            this.repeat.start((): void => {
+              if (this.delVoiceDone) {
+                return;
+              }
+              this.delVoiceDone = true;
+              ImeSession.withdrawVoice();
+            });
+          } else {
+            this.repeat.start((): void => {
+              fireKey(this.k);
+            });
+          }
         }
         // 有候选的键：长按 350ms 弹气泡（同安卓，长按到点之前滑走就改去挪光标）
         if (this.popup && this.k.choices.length > 0) {
@@ -337,14 +450,50 @@ export struct KeyCap {
             this.openChoice();
           }, LONG_PRESS_MS);
         }
+        // 空格键：长按 350ms 进语音（M6 收尾，对标安卓长按空格说话；
+        // 鸿蒙挪光标是键上直接滑动，起判就取消定时器，与语音长按不冲突）
+        if (this.k.act === KeyAct.SPACE) {
+          this.holdTimer = setTimeout((): void => {
+            this.openVoiceHold();
+          }, LONG_PRESS_MS);
+        }
       } else if (event.type === TouchType.Move) {
         if (t === undefined) {
+          return;
+        }
+        if (this.voiceHolding) {
+          // 按住空格说话中：滑动只用来选「撤回输入」，不挪光标也不作废这次说话
+          const dx = t.x - this.downX;
+          const dy = t.y - this.downY;
+          const cancel = dy <= -VOICE_CANCEL_UP || dx <= -VOICE_CANCEL_LEFT;
+          if (cancel !== this.voiceCancelArm) {
+            this.voiceCancelArm = cancel;
+            ImeSession.setHoldVoiceCancel(cancel);
+          }
           return;
         }
         if (this.choiceShown) {
           // 候选气泡跟手：按手指 x 命中槽位；滑出取消
           this.choiceIndex = this.choice.track(t.x, t.y, this.h);
           return;
+        }
+        // 上滑输入：在键上往上一划（斜上也算，约 ±50° 扇形内）到 FLICK_UP 就武装备选字符；
+        // 偏出扇形（横着走、往下、拐弯）这一笔作废，落回下面的挪光标判定
+        if (this.flickOk) {
+          const up = this.flickY - t.y;
+          const side = Math.abs(t.x - this.flickX);
+          const dist = Math.sqrt((t.x - this.flickX) * (t.x - this.flickX) + up * up);
+          if (dist < FLICK_SLOP) {
+            return;
+          }
+          if (up > 0 && side <= up * FLICK_SLOPE) {
+            // 刚往上走就撤掉等着的长按：不然慢慢斜上划会先弹气泡，选成大写而不是上滑字符
+            this.cancelHold();
+            this.flickArmed = up > FLICK_UP;
+            return;
+          }
+          this.flickOk = false;
+          this.flickArmed = false;
         }
         const dx = t.x - this.downX;
         const dy = t.y - this.downY;
@@ -393,11 +542,30 @@ export struct KeyCap {
         this.lastX = t.x;
         this.lastY = t.y;
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        const wasVoiceHolding = this.voiceHolding;
+        const voiceCancel = this.voiceCancelArm || event.type === TouchType.Cancel;
         this.cancelHold();
         this.press = false;
         this.repeat.stop();
-        if (event.type === TouchType.Up && !this.repeat.fired) {
-          if (this.choiceShown) {
+        if (wasVoiceHolding) {
+          this.voiceHolding = false;
+          this.voiceCancelArm = false;
+          if (voiceCancel) {
+            ImeSession.cancelHoldVoice();
+          } else {
+            ImeSession.finishHoldVoice();
+          }
+        } else if (event.type === TouchType.Up && !this.repeat.fired && !this.voiceHeld) {
+          if (this.flickArmed && this.flickText.length > 0) {
+            // 上滑输入：抬手出键面角标 / 提示的备选字符，不出键本身
+            ImeSession.inputChoice(this.flickText);
+          } else if (this.k.act === KeyAct.BACKSPACE && this.delVoice) {
+            // 有语音待上屏：点按删除键是撤回语音（不删输入框文字）
+            if (!this.delVoiceDone) {
+              this.delVoiceDone = true;
+              ImeSession.withdrawVoice();
+            }
+          } else if (this.choiceShown) {
             // 长按气泡：抬手上屏高亮项；滑出取消则不上屏
             const idx = this.choice.finish();
             if (idx >= 0 && idx < this.k.choices.length) {
@@ -409,12 +577,21 @@ export struct KeyCap {
           }
         }
         this.repeat.fired = false;
+        ImeSession.endDeleteHold();
+        this.voiceHeld = false;
+        this.voiceHolding = false;
+        this.voiceCancelArm = false;
+        this.delVoice = false;
+        this.delVoiceDone = false;
         this.dragging = false;
         this.dragAxis = 0;
         this.accX = 0;
         this.accY = 0;
         this.choiceShown = false;
         this.choiceIndex = -1;
+        this.flickText = '';
+        this.flickOk = false;
+        this.flickArmed = false;
       }
     })
   }

@@ -40,6 +40,19 @@ pub(crate) fn json_ptr(json: Option<String>) -> *mut c_char {
     json.map(to_ptr).unwrap_or(std::ptr::null_mut())
 }
 
+/// 带状态字段的 JSON 结果（`assets.rs` 用）：`{ok,message,state}`。state 为空时不带该字段。
+pub(crate) fn json_result<T: serde::Serialize>(
+    ok: bool,
+    message: &str,
+    state: Option<T>,
+) -> String {
+    let mut value = serde_json::json!({ "ok": ok, "message": message });
+    if let Some(state) = state {
+        value["state"] = serde_json::to_value(state).unwrap_or(serde_json::Value::Null);
+    }
+    value.to_string()
+}
+
 pub(crate) fn c_str(ptr: *const c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -79,6 +92,7 @@ pub extern "C" fn qj_version() -> *const c_char {
 /// 壳在引擎装好前让字母原样上屏。
 #[unsafe(no_mangle)]
 pub extern "C" fn qj_create(data_dir: *const c_char, user_dir: *const c_char) -> i64 {
+    crate::log::init();
     catch(|| {
         let data_dir = PathBuf::from(c_str(data_dir)?);
         let user_dir = PathBuf::from(c_str(user_dir)?);
@@ -275,6 +289,56 @@ pub extern "C" fn qj_render_strip(
 /// 把上次 `qj_render_strip` 画的像素拷进 `buf`（预乘 RGBA，`w * h * 4` 字节）。
 #[unsafe(no_mangle)]
 pub extern "C" fn qj_copy_strip(handle: i64, buf: *mut u8, len: c_int) -> c_int {
+    catch(|| {
+        if buf.is_null() || len <= 0 {
+            return None;
+        }
+        let handle = handle_of(handle)?;
+        let strip = handle.strip.as_ref()?;
+        // SAFETY: 缓冲区在这次调用期间由 ArkTS 侧持有（ArrayBuffer）
+        let out = unsafe { std::slice::from_raw_parts_mut(buf, len as usize) };
+        Some(i32::from(strip.copy_pixels(out)))
+    })
+    .flatten()
+    .unwrap_or(0)
+}
+
+/// 画最新一帧的桌面候选窗浮层，返回 `DesktopMeta` 的 JSON（宽高、可点区域；候选下标是
+/// 整份列表的绝对下标）。`vertical` 竖排（缺省）/ 横排；`highlighted` 负数不高亮；
+/// `page` 从 0 起。看得见的候选与译文按「看到过」记进生词本。画不出来返回 null。
+#[unsafe(no_mangle)]
+pub extern "C" fn qj_render_candidates(
+    handle: i64,
+    vertical: c_int,
+    highlighted: c_int,
+    page: c_int,
+    scale: c_float,
+    dark: c_int,
+) -> *mut c_char {
+    catch(|| {
+        let handle = handle_of(handle)?;
+        let strip = handle.strip.as_mut()?;
+        let meta = strip
+            .paint_desktop(
+                vertical != 0,
+                usize::try_from(highlighted).ok(),
+                usize::try_from(page).unwrap_or(0),
+                scale,
+                dark != 0,
+            )
+            .ok()?;
+        // 浮层整个窗口都看得见，候选与译文全记成「看到过」（生词本的次数）
+        let visible: Vec<_> = meta.hits.iter().collect();
+        handle.session.note_displayed(&visible);
+        Some(json_ptr(serde_json::to_string(&meta).ok()))
+    })
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// 把上次 `qj_render_candidates` 画的像素拷进 `buf`（预乘 RGBA，`w * h * 4` 字节）。
+#[unsafe(no_mangle)]
+pub extern "C" fn qj_copy_candidates(handle: i64, buf: *mut u8, len: c_int) -> c_int {
     catch(|| {
         if buf.is_null() || len <= 0 {
             return None;

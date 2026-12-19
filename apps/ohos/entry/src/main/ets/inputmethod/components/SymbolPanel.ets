@@ -112,6 +112,7 @@ export struct SymbolPanel {
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
+        ImeSession.beginDeleteHold();
         this.delRepeat.start((): void => {
           ImeSession.backspace();
         });
@@ -121,6 +122,7 @@ export struct SymbolPanel {
           ImeSession.backspace();
         }
         this.delRepeat.fired = false;
+        ImeSession.endDeleteHold();
       }
     })
   }

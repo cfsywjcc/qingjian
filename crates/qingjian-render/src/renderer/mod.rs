@@ -29,7 +29,7 @@ use build::Builder;
 
 pub use hit::{HitRegion, HitTarget, PanelHit, PreeditHit};
 pub use menu::MenuStyle;
-pub use rendered::Rendered;
+pub use rendered::{Rendered, WordBox};
 pub use status::{RenderedStatus, StatusCell};
 
 /// 光学字号（点）：20 pt 以下 CoreText 给系统字体用的就是这一档。
@@ -47,6 +47,9 @@ pub struct Renderer {
 
     /// 上一帧拼音行各字之间的位置，动画帧照抄。
     preedit: Option<PreeditHit>,
+
+    /// 上一帧各候选词文字的矩形，动画帧照抄（布局不变）。
+    words: Vec<WordBox>,
 
     /// 壳能在窗口底下垫系统材质（见 [`Self::set_material_support`]）。
     material_support: bool,
@@ -66,6 +69,7 @@ impl Renderer {
             stage,
             hits: Vec::new(),
             preedit: None,
+            words: Vec::new(),
             material_support: false,
             material_corner: None,
             material: None,
@@ -139,6 +143,7 @@ impl Renderer {
             text: self.stage.text(),
             cell_nodes: Vec::new(),
             candidate_nodes: Vec::new(),
+            word_nodes: Vec::new(),
             sense_nodes: Vec::new(),
             action_nodes: Vec::new(),
             preedit_node: None,
@@ -161,9 +166,24 @@ impl Renderer {
             senses: builder.sense_nodes,
             actions: builder.action_nodes,
         };
+        let word_nodes = std::mem::take(&mut builder.word_nodes);
         let preedit_node = builder.preedit_node;
         let content = scene.layout(root, self.stage.text())?;
         self.hits = hit_regions(&scene, root, &nodes, scale)?;
+        self.words = word_nodes
+            .into_iter()
+            .map(|(candidate, node, size)| -> Result<WordBox, RenderError> {
+                let (x, y, width, height) = scene.rect_in(node, root)?;
+                Ok(WordBox {
+                    candidate,
+                    x,
+                    y,
+                    width,
+                    height,
+                    size,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         self.preedit = match preedit_node {
             Some((node, edges)) => {
                 let (x, y, _, height) = scene.rect_in(node, root)?;
@@ -181,7 +201,8 @@ impl Renderer {
             .present(scene, root, content, layout as u64, scale, now)?;
         Ok(Rendered::new(painted, self.hits.clone())
             .with_material(self.material)
-            .with_preedit(self.preedit.clone()))
+            .with_preedit(self.preedit.clone())
+            .with_words(self.words.clone()))
     }
 
     /// 跟随系统的「减少动态效果」：开着时过渡直接跳到终点。
@@ -201,6 +222,7 @@ impl Renderer {
             Rendered::new(painted, self.hits.clone())
                 .with_material(self.material)
                 .with_preedit(self.preedit.clone())
+                .with_words(self.words.clone())
         }))
     }
 

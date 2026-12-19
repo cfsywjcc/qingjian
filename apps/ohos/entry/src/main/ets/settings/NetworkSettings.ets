@@ -7,9 +7,13 @@
 import { SecretStore } from '../inputmethod/model/SecretStore';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { Native } from '../inputmethod/model/Native';
 import { CloudCfg, VoiceCfg } from '../inputmethod/model/SettingsJson';
-import { SetFoot, SetGroup, SetGroupTitle, SetSwitchRow, SetTextField } from './SettingsUI';
+import { SetFoot, SetGroup, SetGroupTitle, SetSegment, SetSwitchRow, SetTextField } from './SettingsUI';
+import { AsrModelCard } from './LocalModelSettings';
+import { BUNDLED_TIER, BundledAsr } from './BundledAsr';
+import { LocalVoiceStateFile } from '../inputmethod/model/LocalVoiceState';
 
 interface TestOutcome {
   ok: boolean;
@@ -203,15 +207,33 @@ export struct KeyInputInline {
 
 @Component
 export struct VoicePage {
+  /** 识别方式：'' 不启用 / volcengine 云端 / local 本地离线 */
   @State provider: string = '';
   @State resourceId: string = '';
   @State hasKey: boolean = false;
   @State busy: boolean = false;
   @State result: string = '';
+  /** 本地两张卡片任一变化后自增，让另一张同步「另一档已装」 */
+  @State tick: number = 0;
+  /** 资源下载页为扩展沙箱用的落盘目录（与 AssetDownloadSettingsPage 同一套算法） */
+  private dataDir: string = '';
+  private tmpDir: string = '';
 
   aboutToAppear(): void {
     this.provider = ImePrefs.voiceProvider();
     this.resourceId = ImePrefs.voiceResourceId();
+    // 模型装在主应用沙箱的 filesDir/data（输入法扩展按 Rust 侧的 local_dir 绝对路径读，不共用 dataDir）
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx !== undefined) {
+      this.dataDir = BundledAsr.dataRoot(ctx);
+      this.tmpDir = `${ctx.filesDir}/asset-download`;
+      // 随包模型可能还在后台拷贝：等它完成再刷新卡片状态
+      void BundledAsr.ensure(ctx).then((ok: boolean): void => {
+        if (ok) {
+          this.onModelChanged();
+        }
+      });
+    }
     SecretStore.get(SecretStore.VOICE_KEY).then((key: string | null): void => {
       this.hasKey = key !== null && key.length > 0;
     });
@@ -222,7 +244,34 @@ export struct VoicePage {
     await ImeSession.applyCloudVoice();
   }
 
+  /** 选识别方式：只改 provider，云端密钥与本地模型都留着 */
+  private pickProvider(index: number): void {
+    const next = index === 1 ? 'volcengine' : (index === 2 ? 'local' : '');
+    if (next === this.provider) {
+      return;
+    }
+    this.provider = next;
+    ImePrefs.setVoiceConfig(next, this.resourceId.trim());
+    if (this.dataDir.length > 0) {
+      LocalVoiceStateFile.write(this.dataDir, {
+        enabled: next === 'local',
+        tier: ImePrefs.voiceLocalTier(),
+        dir: ImePrefs.voiceLocalDir()
+      });
+    }
+    ImeSession.applyCloudVoice();
+  }
+
+  /** 本地卡片下载 / 删除 / 启用完成后：刷新分段选中态，让另一张卡片同步状态 */
+  private onModelChanged(): void {
+    this.tick++;
+    this.provider = ImePrefs.voiceProvider();
+  }
+
   private test(): void {
+    if (this.provider !== 'volcengine') {
+      return;
+    }
     this.busy = true;
     this.result = '';
     setTimeout(async (): Promise<void> => {
@@ -241,24 +290,59 @@ export struct VoicePage {
   build() {
     Scroll() {
       Column() {
-        SetGroupTitle({ label: '识别服务' })
-        SetGroup() {
-          SetSwitchRow({
-            title: '火山引擎（豆包流式语音识别）',
-            desc: 'WebSocket 直连，录音在键盘里说完即出字',
-            on: this.provider === 'volcengine',
-            index: 0,
-            total: 1,
-            onChange: (on: boolean): void => {
-              this.provider = on ? 'volcengine' : '';
-              this.save();
+        SetGroupTitle({ label: '识别方式' })
+        Column() {
+          SetSegment({
+            options: ['不启用', '云端识别', '本地识别（离线）'],
+            selected: this.provider === 'volcengine' ? 1 : (this.provider === 'local' ? 2 : 0),
+            onPick: (index: number): void => {
+              this.pickProvider(index);
             }
           })
         }
-        SetFoot({ label: '不启用时语音入口显示「未配置」提示条，不影响打字。' })
+        .width('100%')
+        .padding(10)
+        .backgroundColor($r('app.color.set_card'))
+        .borderRadius(12)
+        SetFoot({ label: '不启用时语音入口显示提示条，不影响打字。云端密钥与本地模型各自独立，切换不清。' })
 
-        SetGroupTitle({ label: '密钥' })
-        SetGroup() {
+        SetGroupTitle({ label: '本地模型' })
+        Column({ space: 0 }) {
+          AsrModelCard({
+            tier: BUNDLED_TIER,
+            title: '低延迟 160ms',
+            desc: '缺省档；测试期随应用自带，开箱可用。',
+            sizeText: '约 128 MB',
+            dataDir: this.dataDir,
+            tmpDir: this.tmpDir,
+            tick: this.tick,
+            onChanged: (): void => {
+              this.onModelChanged();
+            }
+          })
+          Divider().color($r('app.color.set_line')).strokeWidth(0.5)
+            .margin({ left: 14, right: 14 })
+          AsrModelCard({
+            tier: '480ms',
+            title: '高准确率 480ms',
+            desc: '网络与算力富余时换用；从魔搭社区（ModelScope）下载。',
+            sizeText: '约 128 MB',
+            dataDir: this.dataDir,
+            tmpDir: this.tmpDir,
+            tick: this.tick,
+            onChanged: (): void => {
+              this.onModelChanged();
+            }
+          })
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.set_card'))
+        .borderRadius(12)
+        SetFoot({ label: '只下一个；下载后自动启用。480ms 从魔搭社区（ModelScope）下载、GitHub 兜底，160ms 只有 GitHub；识别过程不联网。' })
+        SetFoot({ label: '装好后首次进语音入口会在后台加载模型（几秒）；删掉模型后入口会提示重新下载。' })
+
+        if (this.provider === 'volcengine') {
+          SetGroupTitle({ label: '云端识别（火山引擎豆包流式语音识别）' })
           Column({ space: 10 }) {
             Column({ space: 4 }) {
               Text('API 密钥')
@@ -297,26 +381,28 @@ export struct VoicePage {
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        }
+          .backgroundColor($r('app.color.set_card'))
+          .borderRadius(12)
 
-        Button(this.busy ? '测试中…' : '测试连接')
-          .width('100%')
-          .height(44)
-          .margin({ top: 18 })
-          .backgroundColor($r('app.color.set_brand'))
-          .fontSize(16)
-          .enabled(!this.busy)
-          .onClick((): void => {
-            this.save().then((): void => {
-              this.test();
-            });
-          })
-        if (this.result.length > 0) {
-          Text(this.result)
-            .fontSize(13)
-            .fontColor($r('app.color.set_sub'))
+          Button(this.busy ? '测试中…' : '测试连接')
             .width('100%')
-            .padding({ left: 4, top: 8 })
+            .height(44)
+            .margin({ top: 18 })
+            .backgroundColor($r('app.color.set_brand'))
+            .fontSize(16)
+            .enabled(!this.busy)
+            .onClick((): void => {
+              this.save().then((): void => {
+                this.test();
+              });
+            })
+          if (this.result.length > 0) {
+            Text(this.result)
+              .fontSize(13)
+              .fontColor($r('app.color.set_sub'))
+              .width('100%')
+              .padding({ left: 4, top: 8 })
+          }
         }
 
         Column().height(24)

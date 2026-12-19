@@ -30,6 +30,9 @@ int qj_has_follow_ups(int64_t handle);
 void qj_set_appearance(int64_t handle, const char *theme, float text_scale);
 char *qj_render_strip(int64_t handle, int highlighted, float scale, int dark, int visible_width);
 int qj_copy_strip(int64_t handle, void *buf, int len);
+// M7.2：桌面候选窗浮层
+char *qj_render_candidates(int64_t handle, int vertical, int highlighted, int page, float scale, int dark);
+int qj_copy_candidates(int64_t handle, void *buf, int len);
 char *qj_keyboard_palette(const char *theme, int dark);
 void qj_free(char *ptr);
 
@@ -86,6 +89,7 @@ char *qj_poll_prediction(int64_t handle);
 int64_t qj_create_translation(const char *data_dir, const char *user_dir, const char *language);
 char *qj_commit_voice(int64_t handle, const char *text);
 int qj_voice_available(int64_t handle);
+int qj_voice_loading(int64_t handle);
 void qj_voice_start(int64_t handle, int sample_rate);
 void qj_voice_feed(int64_t handle, const int16_t *samples, int len);
 void qj_voice_finish(int64_t handle);
@@ -98,6 +102,10 @@ int qj_handwrite_available(int64_t handle);
 int qj_handwrite_load(int64_t handle, const char *model_dir);
 char *qj_handwrite_recognize(int64_t handle, const char *strokes);
 char *qj_handwrite_clear(int64_t handle);
+// 资源下载：校验 / 解压 / 落盘 / 状态（异步安装：立刻返回任务号，轮询取结果）
+char *qj_asset(const char *request);
+int64_t qj_asset_install_async(const char *request);
+char *qj_asset_install_poll(int64_t job);
 }
 
 namespace {
@@ -356,6 +364,49 @@ napi_value CopyStrip(napi_env env, napi_callback_info info) {
     }
     napi_value result;
     napi_get_boolean(env, qj_copy_strip(handle, data, static_cast<int>(length)) != 0, &result);
+    return result;
+}
+
+// M7.2：桌面候选窗浮层，参数（vertical / highlighted / page / scale / dark）照 RenderStrip
+napi_value RenderCandidates(napi_env env, napi_callback_info info) {
+    napi_value args[6] = {nullptr};
+    int64_t handle = 0;
+    double vertical = 1;
+    double highlighted = -1;
+    double page = 0;
+    double scale = 1.0;
+    bool dark = false;
+    if (!GetArgs(env, info, 6, args) || !GetHandle(env, args[0], &handle) ||
+        napi_get_value_double(env, args[1], &vertical) != napi_ok ||
+        napi_get_value_double(env, args[2], &highlighted) != napi_ok ||
+        napi_get_value_double(env, args[3], &page) != napi_ok ||
+        napi_get_value_double(env, args[4], &scale) != napi_ok ||
+        napi_get_value_bool(env, args[5], &dark) != napi_ok) {
+        return GetUndefined(env);
+    }
+    char *json = qj_render_candidates(handle, static_cast<int>(vertical),
+                                      static_cast<int>(highlighted),
+                                      static_cast<int>(page),
+                                      static_cast<float>(scale), dark ? 1 : 0);
+    return MakeFrame(env, json);
+}
+
+napi_value CopyCandidates(napi_env env, napi_callback_info info) {
+    napi_value args[2] = {nullptr};
+    int64_t handle = 0;
+    void *data = nullptr;
+    size_t length = 0;
+    if (!GetArgs(env, info, 2, args) || !GetHandle(env, args[0], &handle) ||
+        napi_get_arraybuffer_info(env, args[1], &data, &length) != napi_ok) {
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    if (length > INT32_MAX) {
+        length = INT32_MAX;
+    }
+    napi_value result;
+    napi_get_boolean(env, qj_copy_candidates(handle, data, static_cast<int>(length)) != 0, &result);
     return result;
 }
 
@@ -909,6 +960,17 @@ napi_value VoiceAvailable(napi_env env, napi_callback_info info) {
     return result;
 }
 
+napi_value VoiceLoading(napi_env env, napi_callback_info info) {
+    napi_value args[1] = {nullptr};
+    int64_t handle = 0;
+    if (!GetArgs(env, info, 1, args) || !GetHandle(env, args[0], &handle)) {
+        return GetUndefined(env);
+    }
+    napi_value result;
+    napi_get_boolean(env, qj_voice_loading(handle) != 0, &result);
+    return result;
+}
+
 napi_value VoiceStart(napi_env env, napi_callback_info info) {
     napi_value args[2] = {nullptr};
     int64_t handle = 0;
@@ -995,6 +1057,37 @@ napi_value HandwriteClear(napi_env env, napi_callback_info info) {
     return SessionOp(env, info, qj_handwrite_clear);
 }
 
+napi_value Asset(napi_env env, napi_callback_info info) {
+    napi_value args[1] = {nullptr};
+    std::string request;
+    if (!GetArgs(env, info, 1, args) || !GetString(env, args[0], &request)) {
+        return GetUndefined(env);
+    }
+    return MakeFrame(env, qj_asset(request.c_str()));
+}
+
+napi_value AssetInstallAsync(napi_env env, napi_callback_info info) {
+    napi_value args[1] = {nullptr};
+    std::string request;
+    if (!GetArgs(env, info, 1, args) || !GetString(env, args[0], &request)) {
+        napi_value zero;
+        napi_create_int64(env, 0, &zero);
+        return zero;
+    }
+    napi_value result;
+    napi_create_int64(env, qj_asset_install_async(request.c_str()), &result);
+    return result;
+}
+
+napi_value AssetInstallPoll(napi_env env, napi_callback_info info) {
+    napi_value args[1] = {nullptr};
+    int64_t job = 0;
+    if (!GetArgs(env, info, 1, args) || !GetHandle(env, args[0], &job)) {
+        return GetUndefined(env);
+    }
+    return MakeFrame(env, qj_asset_install_poll(job));
+}
+
 EXTERN_C_START
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
@@ -1020,6 +1113,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"setAppearance", nullptr, SetAppearance, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"renderStrip", nullptr, RenderStrip, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"copyStrip", nullptr, CopyStrip, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"renderCandidates", nullptr, RenderCandidates, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"copyCandidates", nullptr, CopyCandidates, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"keyboardPalette", nullptr, KeyboardPalette, nullptr, nullptr, nullptr, napi_default, nullptr},
         // M3：方案、选项、手势
         {"setOptions", nullptr, SetOptions, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -1074,6 +1169,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"createTranslation", nullptr, CreateTranslation, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"commitVoice", nullptr, CommitVoice, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"voiceAvailable", nullptr, VoiceAvailable, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"voiceLoading", nullptr, VoiceLoading, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"voiceStart", nullptr, VoiceStart, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"voiceFeed", nullptr, VoiceFeed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"voiceFinish", nullptr, VoiceFinish, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -1086,6 +1182,10 @@ napi_value Init(napi_env env, napi_value exports) {
         {"handwriteLoad", nullptr, HandwriteLoad, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handwriteRecognize", nullptr, HandwriteRecognize, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handwriteClear", nullptr, HandwriteClear, nullptr, nullptr, nullptr, napi_default, nullptr},
+        // 资源下载：校验 / 解压 / 落盘 / 状态
+        {"asset", nullptr, Asset, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"assetInstallAsync", nullptr, AssetInstallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"assetInstallPoll", nullptr, AssetInstallPoll, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

@@ -6,6 +6,7 @@ import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeState } from '../inputmethod/model/ImeState';
+import { BundledAsr } from '../settings/BundledAsr';
 
 const DOMAIN = 0x0000;
 
@@ -17,6 +18,8 @@ export default class EntryAbility extends UIAbility {
       ImeSession.init();
     }
     ImePrefs.init(this.context);
+    // 测试期：随包自带的本地语音模型首次启动拷进沙箱并启用本地识别（确认后改回在线下载）
+    void BundledAsr.ensure(this.context);
     // store 出口按目录读：共享沙箱批下来时，学习数据与输入法扩展共用同一份
     void ImeShare.init(this.context).then((): void => {
       const group = ImeShare.groupDir();

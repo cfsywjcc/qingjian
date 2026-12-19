@@ -129,6 +129,42 @@ fn page_arrows_are_clickable_in_every_builtin_theme() {
     );
 }
 
+/// #902 / 鸿蒙桌面候选窗：每个候选都带词文字的矩形（不含序号与译文），落在候选的点击区域里，
+/// 壳按它在词的位置上补画彩色 emoji；横竖排与各内置主题都要有。
+#[test]
+fn every_candidate_has_a_word_box_inside_its_hit_region() {
+    let Ok(library) = FontLibrary::system("zh-CN") else {
+        eprintln!("没有系统字体，跳过");
+        return;
+    };
+    let mut renderer = Renderer::new(library);
+    let frame = scenes::nihao();
+    for name in ["qingjian", "system-blue", "glass", "sakura", "slate"] {
+        let theme = Theme::builtin(name, false).unwrap();
+        for layout in [Layout::Vertical, Layout::Horizontal] {
+            let rendered = renderer.render(&frame, layout, &theme, 2.0).unwrap();
+            let what = format!("{name} {layout:?}");
+            assert_eq!(rendered.words.len(), frame.rows.len(), "{what}");
+            for i in 0..frame.rows.len() {
+                let word = rendered
+                    .words
+                    .iter()
+                    .find(|word| word.candidate == i)
+                    .unwrap_or_else(|| panic!("{what}: 第 {i} 个候选没有词文字矩形"));
+                assert!(word.size > 0.0, "{what}");
+                let hit = region(&rendered.hits, HitTarget::Candidate(i));
+                assert!(
+                    word.x >= hit.x - 0.5
+                        && word.y >= hit.y - 0.5
+                        && word.x + word.width <= hit.x + hit.width + 0.5
+                        && word.y + word.height <= hit.y + hit.height + 0.5,
+                    "{what}: 词文字 {word:?} 不在候选区域 {hit:?} 里"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn menu_items_stack_top_to_bottom_and_take_the_hover() {
     let Ok(library) = FontLibrary::system("zh-CN") else {

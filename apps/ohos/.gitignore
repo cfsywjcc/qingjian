@@ -18,3 +18,8 @@
 !/entry/src/main/resources/rawfile/data/dict.tsv
 !/entry/src/main/resources/rawfile/data/english.tsv
 /tools
+# 随包自带的本地语音模型由 scripts/stage-asr-model.py 拷入（测试期用，不入库）
+/entry/src/main/resources/rawfile/models/
+
+# ONNX Runtime 动态库由 scripts/fetch-ort.py 下载（13 MB，不入库）
+/third_party/onnxruntime/

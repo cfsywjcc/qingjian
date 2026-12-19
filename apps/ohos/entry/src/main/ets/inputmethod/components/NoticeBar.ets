@@ -4,6 +4,7 @@
  */
 import { ImeState } from '../model/ImeState';
 import { ImeSession } from '../model/ImeSession';
+import { ImePrefs } from '../model/ImePrefs';
 import { Glyph } from './Glyph';
 
 @Component
@@ -17,9 +18,23 @@ export struct NoticeBar {
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
 
   private message(): string {
-    return this.mode === ImeState.MODE_TRANSLATE_NOTICE
-      ? '快捷翻译要先填写云端大模型，点这…'
-      : '语音输入要先选好识别服务，点这里…';
+    if (this.mode === ImeState.MODE_TRANSLATE_NOTICE) {
+      return '快捷翻译要先填写云端大模型，点这…';
+    }
+    if (ImePrefs.voiceProvider() === 'local') {
+      return '本地语音模型还没装好或加载失败，去设置里下载…';
+    }
+    return '语音输入要先选好识别服务，点这里…';
+  }
+
+  private hint(): string {
+    if (this.mode === ImeState.MODE_TRANSLATE_NOTICE) {
+      return '翻译服务在青简设置 → 联网服务里填';
+    }
+    if (ImePrefs.voiceProvider() === 'local') {
+      return '本地语音模型在青简设置 → 语音识别 → 本地模型里下载';
+    }
+    return '语音识别服务在青简设置 → 语音识别里选';
   }
 
   build() {
@@ -55,9 +70,7 @@ export struct NoticeBar {
         .onClick((): void => {
           try {
             this.getUIContext().getPromptAction().showToast({
-              message: this.mode === ImeState.MODE_TRANSLATE_NOTICE
-                ? '翻译服务在青简设置 → 联网服务里填'
-                : '语音识别服务在青简设置 → 语音识别里选'
+              message: this.hint()
             });
           } catch (err) {
             // 弹提示失败不影响主流程

@@ -225,8 +225,7 @@ export struct InputSettingsPage {
             total: 3,
             onChange: (on: boolean): void => {
               this.fullWidth = on;
-              ImePrefs.setFullWidthPunctuation(on);
-              ImeSession.applyOptions();
+              ImeSession.setFullWidthPunctuation(on);
             }
           })
           SetSwitchRow({

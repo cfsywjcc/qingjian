@@ -81,6 +81,15 @@ export class KeyFeedback {
     }
   }
 
+  /** 长按到点（空格进语音）：只震不响，同安卓 Haptics.hold */
+  public static hold(): void {
+    const vibrate = AppStorage.get<boolean>(ImeState.KEY_SOUND) ?? true;
+    if (!vibrate || !PanelController.fullAccess()) {
+      return;
+    }
+    KeyFeedback.vibrate();
+  }
+
   /** 震动档位：关 / 轻 / 中，对应 KeyboardSettings 的三段 */
   private static vibrate(): void {
     if (KeyFeedback.vibOff) {
