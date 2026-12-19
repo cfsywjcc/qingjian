@@ -53,6 +53,10 @@ struct ImePanel {
   @StorageProp(ImeState.SOFT_KB_FORCED) softKbForced: boolean = false;
   /** 悬浮键盘：键盘形态下最上面挂一条拖动条 */
   @StorageProp(ImeState.KB_FLOAT) kbFloat: boolean = false;
+  /** 悬浮编辑框：是否开着（浮在整块键盘页面最上方，与 MODE 正交） */
+  @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
+  /** 悬浮编辑框：打字字段（输入码时键盘切英文全键盘，同安卓 lettersOnly） */
+  @StorageProp(ImeState.EDIT_FIELD) editField: string = ImeState.EDIT_FIELD_TEXT;
   /** 长按空格临时语音层（按住期间显示，盖住键区不挡工具栏） */
   @StorageProp(ImeState.VOICE_HOLD_ACTIVE) voiceHoldActive: boolean = false;
 
@@ -82,6 +86,11 @@ struct ImePanel {
       || this.mode === ImeState.MODE_TRANSLATE;
   }
 
+  /** 输入码字段只收字母：键盘换英文全键盘（九宫格 / 注音打不出字母），同安卓 lettersOnly */
+  private lettersOnly(): boolean {
+    return this.editOpen && this.editField === ImeState.EDIT_FIELD_CODE;
+  }
+
   /** 底栏是全局的：只要开了开源鸿蒙适配，所有形态（含各覆盖面板）都挂在最下面 */
   private wantsBottomBar(): boolean {
     return this.ohosFit;
@@ -89,10 +98,15 @@ struct ImePanel {
 
   build() {
     Column() {
+      // 悬浮编辑框（EDIT_OPEN）：浮在整块键盘页面最上方（下面才是候选条 / 工具栏 / 各覆盖面板），
+      // 同安卓 InputPanel.showEditor 把编辑条加到 root 第 0 位；底下的键盘与面板照常
+      if (this.editOpen && !this.isDesktopView()) {
+        PhraseEditor()
+      }
       // 内容层：覆盖面板都是 height('100%')，底栏要全局挂在它们下面，
       // 必须给它们一个 layoutWeight(1) 的容器按剩余高度撑，不然底栏被挤出面板看不见
-    Column() {
-      if (this.isDesktopView()) {
+      Column() {
+        if (this.isDesktopView()) {
         // 桌面形态（M7.2）：面板整个就是候选窗浮层（FLAG_CANDIDATE，位置尺寸在
         // PanelController），键盘相关 UI 全隐，底透明让位图自己的圆角投影透出来
         DesktopCandidates()
@@ -143,6 +157,8 @@ struct ImePanel {
             } else {
               QwertyKeyboard()
             }
+          } else if (this.lettersOnly()) {
+            QwertyKeyboard()
           } else if (this.mode === ImeState.MODE_NINE || this.mode === ImeState.MODE_NUMBER) {
             NineKeyKeyboard()
           } else if (this.mode === ImeState.MODE_SYMBOL_PAD) {
@@ -173,8 +189,6 @@ struct ImePanel {
         EmojiPanel()
       } else if (this.mode === ImeState.MODE_CLIPBOARD) {
         ClipboardPanel()
-      } else if (this.mode === ImeState.MODE_PHRASE_EDIT) {
-        PhraseEditor()
       } else if (this.mode === ImeState.MODE_PIECES) {
         PiecesPanel()
       } else if (this.mode === ImeState.MODE_PICKER) {

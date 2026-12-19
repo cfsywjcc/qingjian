@@ -15,6 +15,7 @@ import { PanelController } from './PanelController';
 import { PhysicalDevice } from './PhysicalDevice';
 import { Palette } from './Palette';
 import { ClipboardStore, PhraseStore } from './PanelStores';
+import { FloatingEditorModel } from './FloatingEditorModel';
 import { CloudCfg, VoiceCfg } from './SettingsJson';
 import { SecretStore } from './SecretStore';
 import { ShuangpinKeys } from './ShuangpinKeys';
@@ -52,6 +53,8 @@ export class ImeSession {
     Palette.refresh();
     ImeSession.subscribeSettingsChanged();
     PanelController.resetHook = (): void => {
+      // 编辑框随会话一起收起时恢复输入统计（同安卓 closeEditor → setMetered(true)）
+      ImeSession.setMetered(true);
       ImeState.resetSession();
       ImeSession.nineSynced = null;
       ImeEngine.reset();
@@ -328,6 +331,14 @@ export class ImeSession {
   /** 26 键字母；explicit 为 true 时大小写由调用方决定（长按气泡显式选的小写），不受大写键影响 */
   public static inputChar(ch: string, explicit: boolean = false): void {
     ImeSession.exitNotice();
+    // 输入码只收字母、不过拼音：同安卓 directInput（Composer 不进引擎，字母直接 commit）
+    if (FloatingEditorModel.lettersOnly()) {
+      const shiftState = AppStorage.get<number>(ImeState.SHIFT) ?? ImeState.SHIFT_OFF;
+      const out = shiftState > 0 && !explicit ? ch.toUpperCase() : ch.toLowerCase();
+      ImeSession.consumeShift();
+      ImeSession.commit(out);
+      return;
+    }
     const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
     const shift = AppStorage.get<number>(ImeState.SHIFT) ?? ImeState.SHIFT_OFF;
     if (!chinese) {
@@ -370,6 +381,11 @@ export class ImeSession {
    */
   public static inputPhysicalChar(ch: string, upper: boolean): void {
     ImeSession.exitNotice();
+    // 输入码直通：物理键盘字母也只进输入码缓冲（过滤规则同软键盘）
+    if (FloatingEditorModel.lettersOnly()) {
+      ImeSession.commit(ch);
+      return;
+    }
     if (upper) {
       // 只有大写要另起一段：先把当前组句按首选上屏，别把大写字母并进拼音串。
       // 小写必须原样接进组句——之前不判 upper 就 select(0)，每敲一个字母都把上一位的
@@ -485,6 +501,10 @@ export class ImeSession {
 
   /** 上屏一对包裹符、光标退回中间（符号键盘的引号键直接走这里，不问引擎） */
   public static insertPair(pair: string): void {
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.insertPair(pair, 1);
+      return;
+    }
     PanelController.insertText(pair);
     PanelController.moveCursorLeft();
   }
@@ -494,6 +514,30 @@ export class ImeSession {
    * 左半边连右半边一起上屏、光标停在中间；光标后正好是补过的右半边就跳过它，不是就照常上屏。
    */
   private static commitSymbol(text: string, pairable: boolean): void {
+    if (FloatingEditorModel.active()) {
+      // 编辑框里只有正文做成对符号；输入码 / 分组名与“不可成对”时照常上屏（进缓冲再按字段过滤）
+      const textField = FloatingEditorModel.field() === ImeState.EDIT_FIELD_TEXT;
+      const edit = (pairable && textField && ImeEngine.ready())
+        ? ImeEngine.pairPunctuation(text, !(AppStorage.get<boolean>(ImeState.CHINESE) ?? true))
+        : null;
+      if (edit === null) {
+        ImeSession.commit(text);
+        return;
+      }
+      const editorSep = edit.indexOf(':');
+      const editorKind = edit.substring(0, editorSep);
+      const editorRest = edit.substring(editorSep + 1);
+      if (editorKind === 'insert') {
+        const editorBsep = editorRest.indexOf(':');
+        const editorBack = Math.min(Math.max(parseInt(editorRest.substring(0, editorBsep)), 0), 4);
+        FloatingEditorModel.insertPair(editorRest.substring(editorBsep + 1), editorBack);
+      } else if (editorKind === 'skip') {
+        FloatingEditorModel.skipCloser(editorRest);
+      } else {
+        ImeSession.commit(text);
+      }
+      return;
+    }
     const edit = (pairable && ImeEngine.ready())
       ? ImeEngine.pairPunctuation(text, !(AppStorage.get<boolean>(ImeState.CHINESE) ?? true))
       : null;
@@ -560,7 +604,11 @@ export class ImeSession {
     ImeSession.exitNotice();
     if (!ImeState.hasComposition()) {
       if (ImeEngine.ready() && ImeEngine.hasFollowUps()) {
-        PanelController.deleteForward(1);
+        if (FloatingEditorModel.active()) {
+          FloatingEditorModel.deleteBefore(1);
+        } else {
+          PanelController.deleteForward(1);
+        }
         ImeSession.applyFrame(ImeEngine.escape());
         return;
       }
@@ -576,9 +624,17 @@ export class ImeSession {
     if (!repeat && ImeEngine.ready()) {
       const pair = ImeEngine.pairBackspace();
       if (pair !== null && pair.length === 2) {
-        PanelController.deletePairIfMatching(pair);
+        if (FloatingEditorModel.active()) {
+          FloatingEditorModel.deletePair(pair);
+        } else {
+          PanelController.deletePairIfMatching(pair);
+        }
         return;
       }
+    }
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.deleteBefore(1);
+      return;
     }
     PanelController.deleteForward(1);
   }
@@ -601,11 +657,15 @@ export class ImeSession {
     ImeSession.commit(' ');
   }
 
-  /** 回车：组字中敲的字母原样上屏，否则按输入框的回车类型发送 */
+  /** 回车：组字中敲的字母原样上屏，否则按输入框的回车类型发送；编辑框里只在正文换行 */
   public static enter(): void {
     ImeSession.exitNotice();
     if (ImeState.hasComposition()) {
       ImeSession.applyFrame(ImeEngine.enter());
+      return;
+    }
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.insertNewline();
       return;
     }
     PanelController.sendEnter();
@@ -644,6 +704,10 @@ export class ImeSession {
       return;
     }
     ImeSession.exitNotice();
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.moveCursor(direction);
+      return;
+    }
     PanelController.moveCursor(direction);
   }
 
@@ -831,6 +895,10 @@ export class ImeSession {
 
   /** 收起键盘：回用户选的键盘布局并通知框架；组句丢掉 */
   public static collapse(): void {
+    // 编辑框开着时收起：丢弃缓冲、关编辑层、恢复统计，别把组字带上屏（同安卓 closeEditor + abandon）
+    if (FloatingEditorModel.active()) {
+      ImeSession.hideEditor();
+    }
     const base = ImeState.baseMode();
     AppStorage.setOrCreate(ImeState.MODE, base);
     AppStorage.setOrCreate(ImeState.PREV_MODE, base);
@@ -1086,11 +1154,121 @@ export class ImeSession {
     ImeSession.setMode(ImeState.MODE_PIECES);
   }
 
-  /** 打开添加常用语；从剪贴板记录进来时带原文，用户确认后再存（可填输入码） */
-  public static openPhraseEditor(draft: string = ''): void {
-    AppStorage.setOrCreate(ImeState.PHRASE_DRAFT, draft);
-    AppStorage.setOrCreate(ImeState.PHRASE_CODE, '');
-    ImeSession.setMode(ImeState.MODE_PHRASE_EDIT);
+  /**
+   * 悬浮编辑框（对齐安卓 PhraseEditor / FloatingEditor）：编辑剪贴板或常用语时浮在完整键盘上方，
+   * 键盘照常打字，字经本类各上屏出口重定向进编辑缓冲；完成写回并回原页签。
+   */
+
+  /** 进编辑框前 / 切字段时：丢掉正在组的字（同安卓 composer.abandon，不上屏），大写复位 */
+  private static prepareEditor(): void {
+    ImeEngine.reset();
+    ImeState.setCode('');
+    StripRenderer.clear();
+    AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
+  }
+
+  /** 编辑框下面露出的键盘页（收起剪贴板面板后回到的键盘形态，同安卓 closePanel） */
+  private static editorBasePage(): string {
+    const prev = AppStorage.get<string>(ImeState.PREV_MODE) ?? ImeState.baseMode();
+    if (prev === ImeState.MODE_QWERTY || prev === ImeState.MODE_NINE
+      || prev === ImeState.MODE_NUMBER || prev === ImeState.MODE_SYMBOL_PAD) {
+      return prev;
+    }
+    return ImeState.baseMode();
+  }
+
+  /** 打开悬浮编辑框：先置开再切回键盘页（同安卓 closePanel + showEditor，高度一起加 EDITOR_AREA_VP） */
+  private static showEditor(): void {
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, true);
+    ImeSession.setMode(ImeSession.editorBasePage());
+    // setMode 在 MODE 恰好已是键盘形态时会提前返回：这里补一次重设高度，确保编辑框那块一定加上
+    PanelController.applyKeyboardScale();
+    ImeSession.setMetered(false);
+  }
+
+  /** 收起悬浮编辑框：清缓冲、关编辑层、恢复输入统计（同安卓 closeEditor）；
+   *  面板高度立即回退（即使 MODE 已是剪贴板面板不会走 setMode 的 resize） */
+  private static hideEditor(): void {
+    FloatingEditorModel.clear();
+    ImeSession.prepareEditor();
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, false);
+    ImeSession.setMetered(true);
+    PanelController.applyKeyboardScale();
+  }
+
+  /** 编辑剪贴板的一条：只有正文，完成后写回并回剪贴板页签（同安卓 editClip） */
+  public static editClip(index: number, text: string): void {
+    ImeSession.prepareEditor();
+    FloatingEditorModel.openClip(index, text);
+    ImeSession.showEditor();
+  }
+
+  /** 编辑 / 新增常用语：正文 + 输入码 + 分组，完成后写回并回常用语页签（同安卓 editPhrase） */
+  public static editPhrase(index: number, text: string, code: string, group: string): void {
+    ImeSession.prepareEditor();
+    FloatingEditorModel.openPhrase(index, text, code, group, FloatingEditorModel.phraseGroups());
+    ImeSession.showEditor();
+  }
+
+  /** 打开添加常用语；从剪贴板记录进来时带原文，用户确认后再存（可填输入码）；
+   *  group 是当前选中的分组（同安卓 editPhrase(null, selectedGroup)） */
+  public static openPhraseEditor(draft: string = '', group: string = ''): void {
+    ImeSession.editPhrase(-1, draft, '', group);
+  }
+
+  /** 编辑框「完成」：按类型写回存储，收起编辑框并回原页签（同安卓 onDone） */
+  public static finishEditor(): void {
+    if (!FloatingEditorModel.active()) {
+      return;
+    }
+    const text = FloatingEditorModel.textValue();
+    const index = FloatingEditorModel.entryIndex();
+    if (FloatingEditorModel.isClip()) {
+      ClipboardStore.edit(index, FloatingEditorModel.fromText(), text);
+      AppStorage.setOrCreate(ImeState.CLIP_TAB, 0);
+    } else {
+      const code = FloatingEditorModel.codeValue();
+      const group = FloatingEditorModel.chosenGroup();
+      // 加 / 改完停在这条所在的分组（同安卓 lastGroup 跟着写完的分组走）
+      AppStorage.setOrCreate(ImeState.PHRASE_GROUP, group);
+      if (index < 0) {
+        PhraseStore.add(text, code, group);
+      } else {
+        PhraseStore.update(index, text, code, group);
+      }
+      AppStorage.setOrCreate(ImeState.CLIP_TAB, 1);
+    }
+    AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
+    ImeSession.hideEditor();
+    ImeSession.setMode(ImeState.MODE_CLIPBOARD);
+  }
+
+  /** 编辑框收起：不写回，直接回原页签（同安卓 onCancel） */
+  public static cancelEditor(): void {
+    if (!FloatingEditorModel.active()) {
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.CLIP_TAB, FloatingEditorModel.isClip() ? 0 : 1);
+    AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
+    ImeSession.hideEditor();
+    ImeSession.setMode(ImeState.MODE_CLIPBOARD);
+  }
+
+  /** 切打字字段（点正文 / 输入码 / 分组）：先收掉正在组的字落到旧字段，再切；
+   *  焦点在输入码与别处之间切换时 abandon 并让键盘切英文全键盘 / 回拼音（同安卓 focus + onFocusCode） */
+  public static focusField(field: string): void {
+    if (!FloatingEditorModel.active() || FloatingEditorModel.field() === field) {
+      return;
+    }
+    const wasCode = FloatingEditorModel.lettersOnly();
+    if (ImeState.hasComposition()) {
+      ImeSession.applyFrame(ImeEngine.enter());
+    }
+    FloatingEditorModel.setField(field);
+    const isCode = field === ImeState.EDIT_FIELD_CODE;
+    if (wasCode !== isCode) {
+      ImeSession.prepareEditor();
+    }
   }
 
   /** 切换输入方案（输入方式面板 K14 与 A3 输入页）：方案持久化并同步进引擎 */
@@ -1276,11 +1454,6 @@ export class ImeSession {
     ClipboardStore.clear();
   }
 
-  /** 剪贴板「编辑」：把原文是 from 的那条改掉 */
-  public static editClip(index: number, from: string, text: string): void {
-    ClipboardStore.edit(index, from, text);
-  }
-
   /** 整条写回系统剪贴板（复制按钮） */
   public static copyToPasteboard(text: string): void {
     try {
@@ -1303,6 +1476,14 @@ export class ImeSession {
 
   public static removePhrase(index: number): void {
     PhraseStore.remove(index);
+    // 删掉后列表下标会前移，展开的卡片收起（同安卓 reloadPhrases → collapse）
+    AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
+  }
+
+  /** 常用语「移至首位」：挪到最前并收起展开的操作行（同安卓 phraseToTop + collapse） */
+  public static topPhrase(index: number): void {
+    PhraseStore.top(index);
+    AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
   }
 
   /** 当前面板是不是桌面候选窗形态：物理键盘连着、且用户没从状态栏临时切到软键盘。
@@ -1313,16 +1494,21 @@ export class ImeSession {
       && !(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false);
   }
 
-  /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与位图 */
+  /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与位图；
+   *  编辑框开着时替换与上屏落进编辑缓冲，不进外部输入框 */
   private static applyFrame(frame: NativeFrame | null): void {
     if (frame === null) {
       return;
     }
-    if (frame.replace > 0) {
-      PanelController.deleteForward(frame.replace);
-    }
-    if (frame.commit.length > 0) {
-      PanelController.insertText(frame.commit);
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.applyCommit(frame.replace, frame.commit);
+    } else {
+      if (frame.replace > 0) {
+        PanelController.deleteForward(frame.replace);
+      }
+      if (frame.commit.length > 0) {
+        PanelController.insertText(frame.commit);
+      }
     }
     ImeState.applyFrame(frame);
     if (ImeSession.desktopView()) {
@@ -1343,9 +1529,13 @@ export class ImeSession {
     }
   }
 
-  /** 上屏并收尾：组字串、候选清空（面板与英文态直上用，不经引擎） */
+  /** 上屏并收尾：组字串、候选清空（面板与英文态直上用，不经引擎）；编辑框开着时落进编辑缓冲 */
   private static commit(text: string): void {
-    PanelController.insertText(text);
+    if (FloatingEditorModel.active()) {
+      FloatingEditorModel.insert(text);
+    } else {
+      PanelController.insertText(text);
+    }
     ImeState.setCode('');
     StripRenderer.clear();
   }

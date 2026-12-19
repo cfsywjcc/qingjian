@@ -20,7 +20,7 @@ import { FunctionsPanel } from '../inputmethod/components/FunctionsPanel';
 import { ToolbarTune } from '../inputmethod/components/ToolbarTune';
 import { ResizeOverlay } from '../inputmethod/components/ResizeOverlay';
 import { NoticeBar } from '../inputmethod/components/NoticeBar';
-import { ImeState } from '../inputmethod/model/ImeState';
+import { EDITOR_AREA_VP, ImeState } from '../inputmethod/model/ImeState';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 
 @Entry
@@ -29,6 +29,8 @@ struct PanelPreview {
   @StorageLink(ImeState.MODE) mode: string = ImeState.MODE_QWERTY;
   @StorageLink(ImeState.HAS_COMPOSITION) hasComposition: boolean = false;
   @StorageLink(ImeState.KB_SCALE) kbScale: number = 1;
+  /** 悬浮编辑框（预览页直接按 EDIT_OPEN 叠加在面板上，与真机一致） */
+  @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
   @StorageProp(ImeState.PAL_BOARD) palBoard: string = '#E7EBE3';
   /** 预览注音键盘用：切方案 chip 改这里，键盘派发跟着换 */
   @StorageProp(ImeState.SCHEME) scheme: string = 'pinyin26';
@@ -51,7 +53,17 @@ struct PanelPreview {
     AppStorage.setOrCreate<string[]>(ImeState.CANDIDATE_KEY,
       ['你好', '拟好', '你号', '倪浩', '泥壕', '逆号']);
     AppStorage.setOrCreate(ImeState.PREEDIT, "ni'hao");
-    AppStorage.setOrCreate<number>(ImeState.CLIP_OPEN, 0);
+    AppStorage.setOrCreate(ImeState.CLIP_OPEN, 0);
+    // 悬浮编辑框的样例内容（预览页点「悬浮编辑」直接看效果）
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, false);
+    AppStorage.setOrCreate(ImeState.EDIT_KIND, 'phrase');
+    AppStorage.setOrCreate(ImeState.EDIT_INDEX, 0);
+    AppStorage.setOrCreate(ImeState.EDIT_TEXT, '12345');
+    AppStorage.setOrCreate(ImeState.EDIT_MAX, 500);
+    AppStorage.setOrCreate(ImeState.EDIT_CURSOR, 5);
+    AppStorage.setOrCreate(ImeState.EDIT_GROUP, '默认');
+    AppStorage.setOrCreate<string[]>(ImeState.EDIT_GROUPS, ['默认']);
+    AppStorage.setOrCreate(ImeState.PANEL_H, 272);
     ImeSession.addClip('cbc5c94562c1757126aa7bd36ae414f5c7abda6');
     ImeSession.addClip('明天下午三点在会议室对齐鸿蒙端的键盘布局，记得带上原型图。');
     ImeSession.addPhrase('收到，我稍后回复你。', 'sd');
@@ -62,6 +74,16 @@ struct PanelPreview {
       || this.mode === ImeState.MODE_NUMBER || this.mode === ImeState.MODE_SYMBOL_PAD
       || this.mode === ImeState.MODE_RESIZE || this.mode === ImeState.MODE_VOICE_NOTICE
       || this.mode === ImeState.MODE_TRANSLATE_NOTICE;
+  }
+
+  /** 悬浮编辑框预览 chip：开 / 关叠加层并同步键区高度基准（面板总高加了 190） */
+  private toggleEditorPreview(): void {
+    const next = !this.editOpen;
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, next);
+    if (next) {
+      this.mode = ImeState.MODE_QWERTY;
+    }
+    AppStorage.setOrCreate(ImeState.PANEL_H, 272 + (next ? EDITOR_AREA_VP : 0));
   }
 
   @Builder
@@ -106,7 +128,16 @@ struct PanelPreview {
         this.chip('展开', ImeState.MODE_EXPAND)
         this.chip('表情', ImeState.MODE_EMOJI)
         this.chip('剪贴板', ImeState.MODE_CLIPBOARD)
-        this.chip('常用语编辑', ImeState.MODE_PHRASE_EDIT)
+        Text('悬浮编辑')
+          .fontSize(11)
+          .fontColor(this.editOpen ? Color.White : '#333333')
+          .backgroundColor(this.editOpen ? '#6E9237' : '#E3E3E8')
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+          .borderRadius(6)
+          .margin({ right: 5, bottom: 5 })
+          .onClick((): void => {
+            this.toggleEditorPreview();
+          })
         this.chip('拆词', ImeState.MODE_PIECES)
         this.chip('输入方式', ImeState.MODE_PICKER)
         this.chip('功能', ImeState.MODE_FUNCTIONS)
@@ -121,52 +152,58 @@ struct PanelPreview {
       Blank()
 
       Column() {
-        if (this.isKeyboardMode() || this.mode === 'cand') {
-          if (this.mode === ImeState.MODE_VOICE_NOTICE) {
-            NoticeBar()
-          } else if (this.hasComposition || this.mode === 'cand') {
-            CandidateBar()
-          } else {
-            TopBar()
-          }
-          if (this.mode === ImeState.MODE_RESIZE) {
-            ResizeOverlay()
-            if (this.useZhuyin()) {
+        if (this.editOpen) {
+          PhraseEditor()
+        }
+        Column() {
+          if (this.isKeyboardMode() || this.mode === 'cand') {
+            if (this.mode === ImeState.MODE_VOICE_NOTICE) {
+              NoticeBar()
+            } else if (this.hasComposition || this.mode === 'cand') {
+              CandidateBar()
+            } else {
+              TopBar()
+            }
+            if (this.mode === ImeState.MODE_RESIZE) {
+              ResizeOverlay()
+              if (this.useZhuyin()) {
+                ZhuyinKeyboard()
+              } else {
+                QwertyKeyboard()
+              }
+            } else if (this.mode === ImeState.MODE_NINE || this.mode === ImeState.MODE_NUMBER) {
+              NineKeyKeyboard()
+            } else if (this.mode === ImeState.MODE_SYMBOL_PAD) {
+              SymbolPadKeyboard()
+            } else if (this.useZhuyin()) {
               ZhuyinKeyboard()
             } else {
               QwertyKeyboard()
             }
-          } else if (this.mode === ImeState.MODE_NINE || this.mode === ImeState.MODE_NUMBER) {
-            NineKeyKeyboard()
-          } else if (this.mode === ImeState.MODE_SYMBOL_PAD) {
-            SymbolPadKeyboard()
-          } else if (this.useZhuyin()) {
-            ZhuyinKeyboard()
-          } else {
-            QwertyKeyboard()
+          } else if (this.mode === ImeState.MODE_SYMBOL) {
+            SymbolPanel()
+          } else if (this.mode === ImeState.MODE_EXPAND) {
+            CandidateExpand()
+          } else if (this.mode === ImeState.MODE_EMOJI) {
+            EmojiPanel()
+          } else if (this.mode === ImeState.MODE_CLIPBOARD) {
+            ClipboardPanel()
+          } else if (this.mode === ImeState.MODE_PIECES) {
+            PiecesPanel()
+          } else if (this.mode === ImeState.MODE_PICKER) {
+            KeyboardPicker()
+          } else if (this.mode === ImeState.MODE_FUNCTIONS) {
+            FunctionsPanel()
+          } else if (this.mode === ImeState.MODE_TOOLBAR_TUNE) {
+            ToolbarTune()
           }
-        } else if (this.mode === ImeState.MODE_SYMBOL) {
-          SymbolPanel()
-        } else if (this.mode === ImeState.MODE_EXPAND) {
-          CandidateExpand()
-        } else if (this.mode === ImeState.MODE_EMOJI) {
-          EmojiPanel()
-        } else if (this.mode === ImeState.MODE_CLIPBOARD) {
-          ClipboardPanel()
-        } else if (this.mode === ImeState.MODE_PHRASE_EDIT) {
-          PhraseEditor()
-        } else if (this.mode === ImeState.MODE_PIECES) {
-          PiecesPanel()
-        } else if (this.mode === ImeState.MODE_PICKER) {
-          KeyboardPicker()
-        } else if (this.mode === ImeState.MODE_FUNCTIONS) {
-          FunctionsPanel()
-        } else if (this.mode === ImeState.MODE_TOOLBAR_TUNE) {
-          ToolbarTune()
         }
+        .width('100%')
+        .layoutWeight(1)
       }
       .width('100%')
-      .height((272 + (this.mode === ImeState.MODE_RESIZE ? 56 : 0)) * this.kbScale)
+      .height((272 + (this.mode === ImeState.MODE_RESIZE ? 56 : 0)) * this.kbScale
+        + (this.editOpen ? EDITOR_AREA_VP : 0))
       .backgroundColor(this.palBoard)
     }
     .width('100%')

@@ -6,7 +6,7 @@
  * 这样不会被 Row 的默认测量撑破（旧版靠 layoutWeight 会溢出、把删除键挤出屏幕）。
  */
 import { ImeSession } from '../model/ImeSession';
-import { FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, ImeState, OHOS_BAR_VP } from '../model/ImeState';
+import { EDITOR_AREA_VP, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, ImeState, OHOS_BAR_VP } from '../model/ImeState';
 
 /** 键的行为类型 */
 export enum KeyAct {
@@ -620,8 +620,10 @@ export function keyboardAreaVp(panelH: number, resize: boolean): number {
   const floating = AppStorage.get<boolean>(ImeState.KB_FLOAT) ?? false;
   // 开源鸿蒙适配开着时底部拖动区并进 OhosBottomBar，不再另扣备用拖动条高度
   const floatBottom = floating && !fit ? FLOAT_BOTTOM_BAR_VP : 0;
+  // 编辑框开着时顶部多一块悬浮编辑框，键区只分到剩下的高度
+  const editing = (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
   const used = topStripContentVp() + 11 + (fit ? OHOS_BAR_VP : 0) + (resize ? RESIZE_STRIP_VP : 0)
-    + (floating ? FLOAT_BAR_VP + floatBottom : 0);
+    + (floating ? FLOAT_BAR_VP + floatBottom : 0) + editing;
   if (panelH <= 0) {
     return 150;
   }

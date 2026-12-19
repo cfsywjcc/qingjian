@@ -11,7 +11,7 @@
  * 只订阅 ImeState.STRIP 一个键，位图与命中区来自同一份快照，一次按键一次重建。
  */
 import { ImeSession } from '../model/ImeSession';
-import { ImeState } from '../model/ImeState';
+import { EDITOR_AREA_VP, ImeState } from '../model/ImeState';
 import { NativeCandidate, NativeStripHit, NativeStripMeta } from '../model/Native';
 import { BubbleItem, CandidateBubble } from '../model/CandidateBubble';
 import { EXPAND_SLOT_VP, StripRenderer, StripSnapshot } from '../model/StripRenderer';
@@ -297,8 +297,10 @@ export struct CandidateBar {
   /** 气泡的纵向位置：键盘区的正中间，离按著候选的手指远一点，不会被手挡住 */
   private bubbleY(): number {
     const panelH = AppStorage.get<number>(ImeState.PANEL_H) ?? 272;
+    // 编辑框开着时面板上部多一块悬浮编辑框，候选条在它下面：键盘区高度按扣掉编辑框算
+    const editing = (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
     const top = this.contentH() + 11;
-    return Math.max(this.contentH() + 4, top + (panelH - top - 56) / 2);
+    return Math.max(this.contentH() + 4, top + (panelH - editing - top - 56) / 2);
   }
 
   /** 气泡画在候选条下方，压住键盘第一行；整块都在面板内 */

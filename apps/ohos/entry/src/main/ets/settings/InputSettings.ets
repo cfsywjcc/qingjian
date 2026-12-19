@@ -6,8 +6,15 @@
  */
 import { LengthMetrics } from '@kit.ArkUI';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
+import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { SetChip, SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
+
+/** 一个双拼方案：key 是 Core 的 `ShuangpinScheme::key`，label 是界面名 */
+interface SpChoice {
+  key: string;
+  label: string;
+}
 
 /** 方案 chip（与 KeyboardPicker 同一套 id） */
 const SCHEME_CHIPS: string[][] = [
@@ -22,17 +29,17 @@ const SCHEME_CHIPS: string[][] = [
 const FUZZY_NAMES: string[] = ['z_zh', 'c_ch', 's_sh', 'n_l', 'f_h', 'l_r',
   'an_ang', 'en_eng', 'in_ing', 'eng_ong'];
 
-/** 双拼方案（Core ShuangpinScheme 的名字） */
-const SHUANGPIN_SCHEMES: string[][] = [
-  ['xiaohe', '小鹤'],
-  ['zrm', '自然码'],
-  ['ms', '微软'],
-  ['pinyinjiajia', '拼音加加'],
-  ['zg', '智能ABC'],
-  ['zhinengabc', '智能ABC 双拼'],
-  ['kaisa', '凯撒'],
-  ['dawubei', '大牛'],
-  ['wanwu', '万物']
+/** 内核没起来时的兜底：与 Core 的 `ShuangpinScheme::ALL` 同序同名，别再写产品私有缩写 */
+const FALLBACK_SHUANGPIN_CHOICES: SpChoice[] = [
+  { key: 'xiaohe', label: '小鹤双拼' },
+  { key: 'ziranma', label: '自然码' },
+  { key: 'microsoft', label: '微软双拼' },
+  { key: 'sogou', label: '搜狗双拼' },
+  { key: 'abc', label: '智能ABC' },
+  { key: 'xiaolang', label: '小浪双拼' },
+  { key: 'shoudao', label: '首道双拼' },
+  { key: 'jiajia', label: '拼音加加' },
+  { key: 'ziguang', label: '紫光双拼' }
 ];
 
 const TRAD_VARIANTS: string[][] = [['taiwan', '台湾'], ['hongkong', '香港'], ['standard', '通用']];
@@ -47,6 +54,7 @@ export struct InputSettingsPage {
   @State fullWidth: boolean = true;
   @State englishInChinese: boolean = true;
   @State learning: boolean = true;
+  @State spChoices: SpChoice[] = FALLBACK_SHUANGPIN_CHOICES;
   @State spScheme: string = 'xiaohe';
   @State spRaw: boolean = false;
   @State wubiMixed: boolean = true;
@@ -61,6 +69,13 @@ export struct InputSettingsPage {
     this.fullWidth = ImePrefs.fullWidthPunctuation();
     this.englishInChinese = ImePrefs.optionFlag('englishInChinese', true);
     this.learning = ImePrefs.optionFlag('learning', true);
+    const rawChoices = ImeEngine.shuangpinChoices();
+    if (rawChoices !== null && Array.isArray(rawChoices)) {
+      const choices = rawChoices as SpChoice[];
+      if (choices.length > 0) {
+        this.spChoices = choices;
+      }
+    }
     this.spScheme = ImePrefs.shuangpinScheme();
     this.spRaw = ImePrefs.shuangpinRaw();
     this.wubiMixed = ImePrefs.wubiMixed();
@@ -104,19 +119,19 @@ export struct InputSettingsPage {
         SetGroup() {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8),
             cross: LengthMetrics.vp(8) } }) {
-            ForEach(SHUANGPIN_SCHEMES, (chip: string[]) => {
+            ForEach(this.spChoices, (chip: SpChoice) => {
               SetChip({
-                label: chip[1],
-                selected: this.scheme === 'shuangpin' && this.spScheme === chip[0],
+                label: chip.label,
+                selected: this.scheme === 'shuangpin' && this.spScheme === chip.key,
                 onPick: (): void => {
-                  this.spScheme = chip[0];
-                  ImePrefs.setShuangpinScheme(chip[0]);
+                  this.spScheme = chip.key;
+                  ImePrefs.setShuangpinScheme(chip.key);
                   if (this.scheme === 'shuangpin') {
                     ImeSession.applyScheme('shuangpin');
                   }
                 }
               })
-            }, (chip: string[]) => `sp_${chip[0]}`)
+            }, (chip: SpChoice) => `sp_${chip.key}`)
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 14, bottom: 6 })

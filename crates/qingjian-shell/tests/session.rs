@@ -1,7 +1,7 @@
 //! 会话层端到端：样例词库上走一遍 敲键 → 选词 → 上屏。
 use std::path::Path;
 
-use qingjian_core::{Engine, Language};
+use qingjian_core::{Engine, Language, ShuangpinScheme};
 use qingjian_dictionary::Dictionary;
 use qingjian_shell::{Frame, InputOptions, Session};
 use qingjian_translate::Glossary;
@@ -143,6 +143,26 @@ fn shuangpin_keys_decode_with_the_chosen_scheme() {
     session.set_shuangpin("", false);
     type_keys(&mut session, "nihao");
     assert_eq!(session.select(0).commit, "你好");
+}
+
+#[test]
+fn every_scheme_key_decodes_through_session() {
+    for scheme in ShuangpinScheme::ALL {
+        let mut session = session();
+        session.set_shuangpin(scheme.key(), false);
+        let keys: String = [scheme.encode("ni").unwrap(), scheme.encode("hao").unwrap()]
+            .into_iter()
+            .flatten()
+            .collect();
+        type_keys(&mut session, &keys);
+        assert_eq!(
+            session.select(0).commit,
+            "你好",
+            "scheme {} ({:?}) did not decode",
+            scheme.key(),
+            keys
+        );
+    }
 }
 
 #[test]

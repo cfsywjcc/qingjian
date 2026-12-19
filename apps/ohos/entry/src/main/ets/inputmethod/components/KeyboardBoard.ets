@@ -33,6 +33,9 @@ export struct KeyboardBoard {
   @StorageProp(ImeState.PANEL_W) panelW: number = 360;
   @StorageProp(ImeState.PANEL_H) panelH: number = 272;
   @StorageProp(ImeState.MODE) mode: string = ImeState.MODE_QWERTY;
+  /** 悬浮编辑框：开着且聚焦输入码时键盘切英文全键盘（同安卓 lettersOnly） */
+  @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
+  @StorageProp(ImeState.EDIT_FIELD) editField: string = ImeState.EDIT_FIELD_TEXT;
   /** 符号键盘的中英键面 */
   @StorageProp(ImeState.CHINESE) chinese: boolean = true;
   /** 全角标点开关：变了重取键位（键面标签要换） */
@@ -46,12 +49,23 @@ export struct KeyboardBoard {
   private cachedZh: boolean | null = null;
   private cachedFull: boolean | null = null;
 
+  /** 输入码字段：字母直通、键面按英文（同安卓 editor.lettersOnly → qwerty(chinese = false)） */
+  private lettersOnly(): boolean {
+    return this.editOpen && this.editField === ImeState.EDIT_FIELD_CODE;
+  }
+
+  /** 实际用于键位表的中文态 */
+  private effectiveZh(): boolean {
+    return this.chinese && !this.lettersOnly();
+  }
+
   private rows(): KeyDef[][] {
-    if (this.cachedKind !== this.kind || this.cachedZh !== this.chinese
+    const zh = this.effectiveZh();
+    if (this.cachedKind !== this.kind || this.cachedZh !== zh
       || this.cachedFull !== this.fullWidth) {
-      this.cachedRows = boardRows(this.kind, this.chinese);
+      this.cachedRows = boardRows(this.kind, zh);
       this.cachedKind = this.kind;
-      this.cachedZh = this.chinese;
+      this.cachedZh = zh;
       this.cachedFull = this.fullWidth;
     }
     return this.cachedRows;
@@ -82,7 +96,8 @@ export struct KeyboardBoard {
   private capKey(rowIndex: number, segIndex: number, i: number, k: KeyDef,
     w: number, left: number): string {
     return `kb_${rowIndex}_${segIndex}_${i}_${k.label}_${k.data}_${Math.round(w)}_`
-      + `${Math.round(left)}_${Math.round(this.keyH())}_${this.fullWidth ? 1 : 0}`;
+      + `${Math.round(left)}_${Math.round(this.keyH())}_${this.fullWidth ? 1 : 0}_`
+      + `${this.effectiveZh() ? 1 : 0}`;
   }
 
   /**
@@ -91,7 +106,7 @@ export struct KeyboardBoard {
    */
   private rowKey(rowIndex: number, split: boolean): string {
     return `kbrow_${rowIndex}_${Math.round(this.panelW)}_${Math.round(this.keyH())}_`
-      + `${split ? 1 : 0}_${this.fullWidth ? 1 : 0}_${this.chinese ? 1 : 0}`;
+      + `${split ? 1 : 0}_${this.fullWidth ? 1 : 0}_${this.effectiveZh() ? 1 : 0}`;
   }
 
   build() {

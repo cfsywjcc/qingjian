@@ -7,7 +7,7 @@ import { display, window } from '@kit.ArkUI';
 import { InputMethodSubtype, inputMethodEngine, InputMethodExtensionContext } from '@kit.IMEKit';
 import { KeyEvent } from '@kit.InputKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { ImeState, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, OHOS_BAR_VP } from './ImeState';
+import { ImeState, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, OHOS_BAR_VP, EDITOR_AREA_VP } from './ImeState';
 import { ImePrefs } from './ImePrefs';
 import { Palette } from './Palette';
 import { PhysicalKeys } from './PhysicalKeys';
@@ -239,6 +239,11 @@ export class PanelController {
     return AppStorage.get<string>(ImeState.MODE) === ImeState.MODE_RESIZE ? 56 : 0;
   }
 
+  /** 悬浮编辑框（EDIT_OPEN）多出来的高度（vp）：编辑框浮在整块键盘页面最上方，键盘高度不变 */
+  private static editorAreaVp(): number {
+    return (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
+  }
+
   /** 悬浮键盘拖动条的高度（vp）：悬浮态下多出来的那一条 */
   private static floatBarVp(): number {
     return PanelController.floating ? FLOAT_BAR_VP : 0;
@@ -285,7 +290,8 @@ export class PanelController {
     // 底部导航条区域由「开源鸿蒙适配」开关管：开着时自画底栏（OHOS_BAR_VP）就占这条区域，
     // 关着时不留任何空白，键盘直接铺到底（系统手势条叠在底部是系统行为）。
     const barsVp = (fit ? OHOS_BAR_VP : 0) + PanelController.extraHeightVp()
-      + PanelController.floatBarVp() + PanelController.floatBottomBarVp();
+      + PanelController.floatBarVp() + PanelController.floatBottomBarVp()
+      + PanelController.editorAreaVp();
     const wantVp = contentVp + barsVp;
     // 贴底固定键盘：70% 屏高封顶；悬浮窗不夹屏高
     const maxVp = screenVp * KEYBOARD_MAX_RATE;

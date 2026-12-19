@@ -72,6 +72,9 @@ export struct KeyCap {
   @StorageLink(ImeState.SHIFT) shift: number = ImeState.SHIFT_OFF;
   @StorageLink(ImeState.KEY_POPUP) popup: boolean = true;
   @StorageProp(ImeState.SCHEME) scheme: string = 'pinyin26';
+  /** 悬浮编辑框：开着且聚焦输入码时键面按英文（同安卓 lettersOnly） */
+  @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
+  @StorageProp(ImeState.EDIT_FIELD) editField: string = ImeState.EDIT_FIELD_TEXT;
   /** 双拼键印 JSON（字母 → {initial, finals}），双拼方案下字母键印出声韵母 */
   @StorageProp(ImeState.SP_CAPS) spCapsJson: string = '';
   // 键面配色（keyboardPalette 推的，切主题 / 深浅色即时生效）
@@ -179,9 +182,14 @@ export struct KeyCap {
     return this.capText(this.k);
   }
 
+  /** 悬浮编辑框的输入码字段：按英文键盘显示（不叠双拼键印，字母大小写跟大写键走） */
+  private lettersOnly(): boolean {
+    return this.editOpen && this.editField === ImeState.EDIT_FIELD_CODE;
+  }
+
   /** 双拼键印：中文态的双拼方案下，字母键才有 */
   private spCap(): SpCap | undefined {
-    if (this.scheme !== 'shuangpin' || !(this.chinese ?? true) || !this.k.letter) {
+    if (this.scheme !== 'shuangpin' || !this.chinese || this.lettersOnly() || !this.k.letter) {
       return undefined;
     }
     return ShuangpinKeys.of(this.spCapsJson, this.k.data);
@@ -200,7 +208,7 @@ export struct KeyCap {
   /** 键面文字：字母键中文一律大写，英文跟着大写键（亮着大写、灭了小写）；其余键原样 */
   private capText(k: KeyDef): string {
     if (k.letter) {
-      if (this.chinese || this.shift > 0) {
+      if ((this.chinese && !this.lettersOnly()) || this.shift > 0) {
         return k.label.toUpperCase();
       }
       return k.label;

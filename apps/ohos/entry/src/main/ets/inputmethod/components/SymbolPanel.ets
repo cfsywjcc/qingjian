@@ -6,7 +6,7 @@
  * 分类与条目来自 Core 的面板目录（见 data/SymbolData.ets），与其它设备一致。
  */
 import { ImeSession } from '../model/ImeSession';
-import { ImeState } from '../model/ImeState';
+import { EDITOR_AREA_VP, ImeState } from '../model/ImeState';
 import { KeyRepeat } from '../model/KeyRepeat';
 import { GridSource } from '../model/GridSource';
 import { GROUP_SYMBOLS, SymCategory, categoriesWithCommon, loadPanelCatalog,
@@ -65,7 +65,9 @@ export struct SymbolPanel {
 
   /** 一格高度：正好排 4 行，多出来的上下滑 */
   private cellH(): number {
-    const content = Math.max(120, this.panelH - 8 - (this.leftHand ? 0 : 40));
+    // 悬浮编辑框开着时面板上部被编辑框占掉一段，符号区按剩余高度算
+    const editing = (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
+    const content = Math.max(120, this.panelH - editing - 8 - (this.leftHand ? 0 : 40));
     return content / 4;
   }
 

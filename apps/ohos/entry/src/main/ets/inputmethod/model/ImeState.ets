@@ -8,6 +8,9 @@ import { DeviceKind } from './DeviceKind';
 /** 开源鸿蒙适配底栏的高度（vp）：面板加高与键盘扣高共用这一个数 */
 export const OHOS_BAR_VP: number = 34;
 
+/** 悬浮编辑框的高度（vp）：编辑剪贴板 / 常用语时浮在完整键盘上方（同安卓 PhraseEditor 190dp） */
+export const EDITOR_AREA_VP: number = 190;
+
 /** 悬浮键盘拖动条的高度（vp）：面板加高与键盘扣高共用这一个数 */
 export const FLOAT_BAR_VP: number = 30;
 
@@ -184,6 +187,8 @@ export class ImeState {
   public static readonly CLIP_TAB: string = 'imeClipTab';
   /** 剪贴板里展开操作行的条目下标，-1 为都收起 */
   public static readonly CLIP_OPEN: string = 'imeClipOpen';
+  /** 常用语当前选中的分组（底部胶囊栏；同安卓 ClipboardPanel.lastGroup，关了面板再开还在这组） */
+  public static readonly PHRASE_GROUP: string = 'imePhraseGroup';
   /** 功能面板：0 常用功能 / 1 键盘设置 */
   public static readonly FN_TAB: string = 'imeFnTab';
   /** 当前输入方案 id */
@@ -216,10 +221,38 @@ export class ImeState {
   public static readonly CLIPS: string = 'imeClips';
   /** 常用语条目 */
   public static readonly PHRASES: string = 'imePhrases';
-  /** 常用语编辑中的文本 */
-  public static readonly PHRASE_DRAFT: string = 'imePhraseDraft';
-  /** 常用语编辑中的输入码 */
-  public static readonly PHRASE_CODE: string = 'imePhraseCode';
+  /** 悬浮编辑框：是否开着（与 MODE 正交：编辑框浮在整块键盘页面最上方，底下的键盘 / 面板照常切） */
+  public static readonly EDIT_OPEN: string = 'imeEditOpen';
+  /** 悬浮编辑框：编辑对象（clip 剪贴板 / phrase 常用语） */
+  public static readonly EDIT_KIND: string = 'imeEditKind';
+  /** 悬浮编辑框：剪贴板条目下标，或常用语条目下标；-1 是新增常用语 */
+  public static readonly EDIT_INDEX: string = 'imeEditIndex';
+  /** 悬浮编辑框：剪贴板被编辑条的原文（写回时定位） */
+  public static readonly EDIT_FROM: string = 'imeEditFrom';
+  /** 悬浮编辑框：正文缓冲 */
+  public static readonly EDIT_TEXT: string = 'imeEditText';
+  /** 悬浮编辑框：输入码缓冲 */
+  public static readonly EDIT_CODE: string = 'imeEditCode';
+  /** 悬浮编辑框：当前选中的分组 */
+  public static readonly EDIT_GROUP: string = 'imeEditGroup';
+  /** 悬浮编辑框：正在输入的新分组名 */
+  public static readonly EDIT_NEW_GROUP: string = 'imeEditNewGroup';
+  /** 悬浮编辑框：是否正在新建分组 */
+  public static readonly EDIT_CREATING: string = 'imeEditCreating';
+  /** 悬浮编辑框：打字进哪一格（text / code / group） */
+  public static readonly EDIT_FIELD: string = 'imeEditField';
+  /** 悬浮编辑框：正文光标（UTF-16 下标） */
+  public static readonly EDIT_CURSOR: string = 'imeEditCursor';
+  /** 悬浮编辑框：分组列表（点目录轮换用） */
+  public static readonly EDIT_GROUPS: string = 'imeEditGroups';
+  /** 悬浮编辑框：正文上限（常用语 500，剪贴板正文比 500 长时按原文长度） */
+  public static readonly EDIT_MAX: string = 'imeEditMax';
+  /** 悬浮编辑框：字段值——正文 */
+  public static readonly EDIT_FIELD_TEXT: string = 'text';
+  /** 悬浮编辑框：字段值——输入码（只收字母、字母直通不过拼音） */
+  public static readonly EDIT_FIELD_CODE: string = 'code';
+  /** 悬浮编辑框：字段值——新分组名 */
+  public static readonly EDIT_FIELD_GROUP: string = 'group';
   /** 滑动选词面板里待处理的文本 */
   public static readonly PIECE_TEXT: string = 'imePieceText';
   /** 面板实际宽度（vp），由 PanelController 按屏幕密度算好后写入 */
@@ -289,8 +322,6 @@ export class ImeState {
   public static readonly MODE_EMOJI: string = 'emoji';
   /** 剪贴板 / 常用语 */
   public static readonly MODE_CLIPBOARD: string = 'clipboard';
-  /** 添加常用语 */
-  public static readonly MODE_PHRASE_EDIT: string = 'phraseEdit';
   /** 滑动选词 */
   public static readonly MODE_PIECES: string = 'pieces';
   /** 输入方式 */
@@ -361,6 +392,7 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.EMOJI_CAT, 0);
     AppStorage.setOrCreate(ImeState.CLIP_TAB, 0);
     AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
+    AppStorage.setOrCreate(ImeState.PHRASE_GROUP, '');
     AppStorage.setOrCreate(ImeState.FN_TAB, 0);
     AppStorage.setOrCreate(ImeState.SCHEME, 'pinyin26');
     AppStorage.setOrCreate<string[]>(ImeState.TOOLS, ImeState.DEFAULT_TOOLS);
@@ -381,8 +413,19 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.KEEP_CHINESE, true);
     AppStorage.setOrCreate<ClipItem[]>(ImeState.CLIPS, []);
     AppStorage.setOrCreate<PhraseItem[]>(ImeState.PHRASES, []);
-    AppStorage.setOrCreate(ImeState.PHRASE_DRAFT, '');
-    AppStorage.setOrCreate(ImeState.PHRASE_CODE, '');
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, false);
+    AppStorage.setOrCreate(ImeState.EDIT_KIND, '');
+    AppStorage.setOrCreate(ImeState.EDIT_INDEX, -1);
+    AppStorage.setOrCreate(ImeState.EDIT_FROM, '');
+    AppStorage.setOrCreate(ImeState.EDIT_TEXT, '');
+    AppStorage.setOrCreate(ImeState.EDIT_CODE, '');
+    AppStorage.setOrCreate(ImeState.EDIT_GROUP, '');
+    AppStorage.setOrCreate(ImeState.EDIT_NEW_GROUP, '');
+    AppStorage.setOrCreate(ImeState.EDIT_CREATING, false);
+    AppStorage.setOrCreate(ImeState.EDIT_FIELD, ImeState.EDIT_FIELD_TEXT);
+    AppStorage.setOrCreate(ImeState.EDIT_CURSOR, 0);
+    AppStorage.setOrCreate<string[]>(ImeState.EDIT_GROUPS, []);
+    AppStorage.setOrCreate(ImeState.EDIT_MAX, 500);
     AppStorage.setOrCreate(ImeState.PIECE_TEXT, '');
     AppStorage.setOrCreate(ImeState.PANEL_W, 360);
     AppStorage.setOrCreate(ImeState.PANEL_H, 272);
@@ -429,6 +472,20 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.CLIP_OPEN, -1);
     AppStorage.setOrCreate(ImeState.DESKTOP_HIGHLIGHT, -1);
     AppStorage.setOrCreate(ImeState.DESKTOP_PAGE, 0);
+    // 悬浮编辑框随会话结束一起丢（同安卓 onFinishInputView → closeEditor）
+    AppStorage.setOrCreate(ImeState.EDIT_OPEN, false);
+    AppStorage.setOrCreate(ImeState.EDIT_KIND, '');
+    AppStorage.setOrCreate(ImeState.EDIT_INDEX, -1);
+    AppStorage.setOrCreate(ImeState.EDIT_FROM, '');
+    AppStorage.setOrCreate(ImeState.EDIT_TEXT, '');
+    AppStorage.setOrCreate(ImeState.EDIT_CODE, '');
+    AppStorage.setOrCreate(ImeState.EDIT_GROUP, '');
+    AppStorage.setOrCreate(ImeState.EDIT_NEW_GROUP, '');
+    AppStorage.setOrCreate(ImeState.EDIT_CREATING, false);
+    AppStorage.setOrCreate(ImeState.EDIT_FIELD, ImeState.EDIT_FIELD_TEXT);
+    AppStorage.setOrCreate(ImeState.EDIT_CURSOR, 0);
+    AppStorage.setOrCreate<string[]>(ImeState.EDIT_GROUPS, []);
+    AppStorage.setOrCreate(ImeState.EDIT_MAX, 500);
   }
 
   // ---------- 变了才写的守卫：AppStorage.setOrCreate 值没变也会惊动一串订阅组件，

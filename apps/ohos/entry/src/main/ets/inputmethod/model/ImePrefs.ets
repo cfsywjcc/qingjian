@@ -18,6 +18,10 @@ const DATA_GROUP_ID = 'qingjian_shared';
 
 const STORE_NAME = 'qj_prefs';
 
+/** Core 双拼方案的 key（与 `ShuangpinScheme::ALL` 同序）；非 Core 的 key 会让引擎退回全拼，兜底回小鹤 */
+export const SHUANGPIN_KEYS: string[] = ['xiaohe', 'ziranma', 'microsoft', 'sogou',
+  'abc', 'xiaolang', 'shoudao', 'jiajia', 'ziguang'];
+
 export class ImePrefs {
   private static store: preferences.Preferences | undefined = undefined;
   /** init 传进来的上下文（reload 重新取盘用） */
@@ -108,11 +112,14 @@ export class ImePrefs {
     // 手写面板的田字参考格（A12，缺省开）
     AppStorage.setOrCreate(ImeState.HW_GRID, ImePrefs.getBool('hwGrid', true));
     // 键盘布局（中文基准形态）也持久化：九宫格收起 / 重启后还是九宫格（ImeState.init 在
-    // 本函数之前跑过，这里的覆盖就是恢复存盘值）
+    // 本函数之前跑过，这里的覆盖就是恢复存盘值）。悬浮编辑框开着时不抢 MODE，
+    // 重读设置（inputStart 同步）不能把编辑页打回键盘形态
     const zhMode = ImePrefs.zhMode();
     AppStorage.setOrCreate(ImeState.ZH_MODE, zhMode);
-    AppStorage.setOrCreate(ImeState.MODE, zhMode);
-    AppStorage.setOrCreate(ImeState.PREV_MODE, zhMode);
+    if (!(AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false)) {
+      AppStorage.setOrCreate(ImeState.MODE, zhMode);
+      AppStorage.setOrCreate(ImeState.PREV_MODE, zhMode);
+    }
     AppStorage.setOrCreate(ImeState.KB_SCALE, ImePrefs.getNumber('kbScale', 1));
     AppStorage.setOrCreate(ImeState.KB_FLOAT, ImePrefs.getBool('kbFloat', false));
     // 九宫格靠左 / 靠右（宽屏留白的一侧双击切换；默认靠左）
@@ -268,10 +275,14 @@ export class ImePrefs {
   }
 
   public static shuangpinScheme(): string {
-    return ImePrefs.getString('shuangpin', 'xiaohe');
+    const key = ImePrefs.getString('shuangpin', 'xiaohe');
+    return SHUANGPIN_KEYS.includes(key) ? key : 'xiaohe';
   }
 
   public static setShuangpinScheme(scheme: string): void {
+    if (!SHUANGPIN_KEYS.includes(scheme)) {
+      return;
+    }
     ImePrefs.setString('shuangpin', scheme);
   }
 
