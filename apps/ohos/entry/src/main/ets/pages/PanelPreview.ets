@@ -23,6 +23,9 @@ import { NoticeBar } from '../inputmethod/components/NoticeBar';
 import { EDITOR_AREA_VP, ImeState } from '../inputmethod/model/ImeState';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 
+/** 100% 档面板高度预览基准（vp）：原 272 × 0.9（90% 档重定义为 100% 档） */
+const PREVIEW_HEIGHT_VP: number = 245;
+
 @Entry
 @Component
 struct PanelPreview {
@@ -63,7 +66,7 @@ struct PanelPreview {
     AppStorage.setOrCreate(ImeState.EDIT_CURSOR, 5);
     AppStorage.setOrCreate(ImeState.EDIT_GROUP, '默认');
     AppStorage.setOrCreate<string[]>(ImeState.EDIT_GROUPS, ['默认']);
-    AppStorage.setOrCreate(ImeState.PANEL_H, 272);
+    AppStorage.setOrCreate(ImeState.PANEL_H, PREVIEW_HEIGHT_VP);
     ImeSession.addClip('cbc5c94562c1757126aa7bd36ae414f5c7abda6');
     ImeSession.addClip('明天下午三点在会议室对齐鸿蒙端的键盘布局，记得带上原型图。');
     ImeSession.addPhrase('收到，我稍后回复你。', 'sd');
@@ -83,15 +86,15 @@ struct PanelPreview {
     if (next) {
       this.mode = ImeState.MODE_QWERTY;
     }
-    AppStorage.setOrCreate(ImeState.PANEL_H, 272 + (next ? EDITOR_AREA_VP : 0));
+    AppStorage.setOrCreate(ImeState.PANEL_H, PREVIEW_HEIGHT_VP + (next ? EDITOR_AREA_VP : 0));
   }
 
   @Builder
   chip(label: string, m: string) {
     Text(label)
       .fontSize(11)
-      .fontColor(this.mode === m ? Color.White : '#333333')
-      .backgroundColor(this.mode === m ? '#6E9237' : '#E3E3E8')
+      .fontColor(this.mode === m ? $r('app.color.set_on_brand') : $r('app.color.set_text'))
+      .backgroundColor(this.mode === m ? $r('app.color.set_brand') : $r('app.color.set_fill'))
       .padding({ left: 7, right: 7, top: 3, bottom: 3 })
       .borderRadius(6)
       .margin({ right: 5, bottom: 5 })
@@ -105,8 +108,10 @@ struct PanelPreview {
   schemeChip(label: string, m: string, scheme: string) {
     Text(label)
       .fontSize(11)
-      .fontColor(this.mode === m && this.scheme === scheme ? Color.White : '#333333')
-      .backgroundColor(this.mode === m && this.scheme === scheme ? '#6E9237' : '#E3E3E8')
+      .fontColor(this.mode === m && this.scheme === scheme
+        ? $r('app.color.set_on_brand') : $r('app.color.set_text'))
+      .backgroundColor(this.mode === m && this.scheme === scheme
+        ? $r('app.color.set_brand') : $r('app.color.set_fill'))
       .padding({ left: 7, right: 7, top: 3, bottom: 3 })
       .borderRadius(6)
       .margin({ right: 5, bottom: 5 })
@@ -130,8 +135,8 @@ struct PanelPreview {
         this.chip('剪贴板', ImeState.MODE_CLIPBOARD)
         Text('悬浮编辑')
           .fontSize(11)
-          .fontColor(this.editOpen ? Color.White : '#333333')
-          .backgroundColor(this.editOpen ? '#6E9237' : '#E3E3E8')
+          .fontColor(this.editOpen ? $r('app.color.set_on_brand') : $r('app.color.set_text'))
+          .backgroundColor(this.editOpen ? $r('app.color.set_brand') : $r('app.color.set_fill'))
           .padding({ left: 7, right: 7, top: 3, bottom: 3 })
           .borderRadius(6)
           .margin({ right: 5, bottom: 5 })
@@ -202,12 +207,12 @@ struct PanelPreview {
         .layoutWeight(1)
       }
       .width('100%')
-      .height((272 + (this.mode === ImeState.MODE_RESIZE ? 56 : 0)) * this.kbScale
+      .height((PREVIEW_HEIGHT_VP + (this.mode === ImeState.MODE_RESIZE ? 56 : 0)) * this.kbScale
         + (this.editOpen ? EDITOR_AREA_VP : 0))
       .backgroundColor(this.palBoard)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F2F2F7')
+    .backgroundColor($r('app.color.set_bg'))
   }
 }

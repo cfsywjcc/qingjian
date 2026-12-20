@@ -39,6 +39,7 @@ export struct KeyboardPicker {
   @StorageProp(ImeState.PAL_KEY) palKey: string = '#FFFFFF';
   @StorageProp(ImeState.PAL_PRESSED) palPressed: string = '#D3D7CC';
   @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
+  @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
   @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
 
@@ -94,7 +95,7 @@ export struct KeyboardPicker {
                   if (this.isOn(item)) {
                     Text('✓')
                       .fontSize(9)
-                      .fontColor(Color.White)
+                      .fontColor(this.palOnBrand)
                       .textAlign(TextAlign.Center)
                       .width(16)
                       .height(16)

@@ -8,11 +8,20 @@
  */
 import { ImeSession } from '../model/ImeSession';
 import { ImeEngine } from '../model/ImeEngine';
+import { ImeState } from '../model/ImeState';
 import { KeyRepeat } from '../model/KeyRepeat';
 import { Recorder } from '../model/Recorder';
 
 @Component
 export struct VoicePanel {
+  /** 跟随当前键盘主题（与其它面板共用 Palette 推来的动态色） */
+  @StorageProp(ImeState.PAL_BOARD) palBoard: string = '#E7EBE3';
+  @StorageProp(ImeState.PAL_KEY_FN) palKeyFn: string = '#D3D7CC';
+  @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
+  @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
+  @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
+  @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
+  @StorageProp(ImeState.PAL_FRESH) palFresh: string = '#C2410C';
   @State hearing: string = '';
   @State recording: boolean = false;
   /** 已松手/点了停止，正在等最终结果（这段仍算待上屏） */
@@ -171,15 +180,14 @@ export struct VoicePanel {
           : (this.loading ? '正在加载本地模型…'
             : (this.finishing ? '正在识别…' : (this.recording ? '在听…' : '点话筒开始说话'))))
           .fontSize(17)
-          .fontColor(this.hearing.length > 0
-            ? $r('app.color.ime_key_text') : $r('app.color.ime_key_sub'))
+          .fontColor(this.hearing.length > 0 ? this.palText : this.palGloss)
           .textAlign(TextAlign.Center)
           .width('100%')
           .padding({ left: 16, right: 16 })
         if (this.error.length > 0) {
           Text(this.error)
             .fontSize(12)
-            .fontColor($r('app.color.ime_danger'))
+            .fontColor(this.palFresh)
             .margin({ top: 6 })
         }
       }
@@ -192,11 +200,11 @@ export struct VoicePanel {
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           Text(this.pending() ? '撤回' : '删除')
             .fontSize(15)
-            .fontColor($r('app.color.ime_key_text'))
+            .fontColor(this.palText)
         }
         .layoutWeight(1)
         .height(46)
-        .backgroundColor($r('app.color.ime_key_fn'))
+        .backgroundColor(this.palKeyFn)
         .borderRadius(12)
         .onTouch((event: TouchEvent): void => {
           if (event.type === TouchType.Down) {
@@ -213,13 +221,12 @@ export struct VoicePanel {
         Button({ type: ButtonType.Circle, stateEffect: true }) {
           SymbolGlyph($r('sys.symbol.mic'))
             .fontSize(24)
-            .fontColor([Color.White])
+            .fontColor([this.recording ? this.palKeyFn : this.palOnBrand])
         }
         .width(62)
         .height(62)
         .margin({ left: 12, right: 12 })
-        .backgroundColor(this.recording
-          ? $r('app.color.ime_danger') : $r('app.color.ime_enter'))
+        .backgroundColor(this.recording ? this.palFresh : this.palBrand)
         .onClick((): void => {
           this.toggle();
         })
@@ -227,11 +234,11 @@ export struct VoicePanel {
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           Text('发送')
             .fontSize(15)
-            .fontColor($r('app.color.ime_accent_ink'))
+            .fontColor(this.palOnBrand)
         }
         .layoutWeight(1)
         .height(46)
-        .backgroundColor($r('app.color.ime_accent'))
+        .backgroundColor(this.palBrand)
         .borderRadius(12)
         .onClick((): void => {
           this.send();
@@ -244,6 +251,6 @@ export struct VoicePanel {
     .width('100%')
     .layoutWeight(1)
     .padding({ top: 10 })
-    .backgroundColor($r('app.color.ime_board'))
+    .backgroundColor(this.palBoard)
   }
 }

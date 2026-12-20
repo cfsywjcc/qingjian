@@ -13,8 +13,10 @@ import { Palette } from './Palette';
 import { PhysicalKeys } from './PhysicalKeys';
 import { PhysicalDevice } from './PhysicalDevice';
 
+/** 键盘高度基准系数：原 90% 档高度重新定义为 100% 档，各档百分比(0.8–1.3)不变、实际高度整体乘 0.9 */
+const KEYBOARD_HEIGHT_BASE: number = 0.9;
 /** 100% 档键盘内容高度占「当前屏幕高度」的比例：按屏高算，横竖屏/折叠展开自动缩放。
- *  基准取 0.38（约对齐原型 272vp@712vp 屏高）；用户设置的百分比(0.8–1.3)再乘上去。 */
+ *  基准取 0.38（约对齐原型 272vp@712vp 屏高）；再乘 KEYBOARD_HEIGHT_BASE 与用户设置的百分比(0.8–1.3)。 */
 const KEYBOARD_BASE_RATE: number = 0.38;
 /** 键盘内容区（顶栏 + 四行键）的可用下限（vp）：横屏屏高很小，按比例算会把键盘压到
  *  每行十几 vp 完全没法用。横屏 360vp 屏高 × 70% 上限 − 28vp 导航条避让 = 224vp，
@@ -285,7 +287,8 @@ export class PanelController {
     const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
     const screenVp = PanelController.dHeightPx / density;
     // 键盘内容按屏高比例算，但不低于可用下限——横屏屏高小，纯按比例会把键盘压扁没法用
-    const contentVp = Math.max(screenVp * KEYBOARD_BASE_RATE * scale, KEYBOARD_MIN_CONTENT_VP);
+    const contentVp = Math.max(screenVp * KEYBOARD_BASE_RATE * KEYBOARD_HEIGHT_BASE * scale,
+      KEYBOARD_MIN_CONTENT_VP);
     // 附加条固定高度叠加（不缩放，否则底栏/把手会被放大）
     // 底部导航条区域由「开源鸿蒙适配」开关管：开着时自画底栏（OHOS_BAR_VP）就占这条区域，
     // 关着时不留任何空白，键盘直接铺到底（系统手势条叠在底部是系统行为）。

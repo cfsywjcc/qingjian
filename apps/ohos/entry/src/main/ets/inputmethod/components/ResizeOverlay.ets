@@ -15,6 +15,7 @@ export struct ResizeOverlay {
   @StorageLink(ImeState.KB_SCALE) kbScale: number = 1;
   @StorageProp(ImeState.PAL_KEY_FN) palKeyFn: string = '#D3D7CC';
   @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
+  @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
   /** 手势开始时的缩放，按位移增量重算，避免累加漂移 */
   private startScale: number = 1;
@@ -39,7 +40,7 @@ export struct ResizeOverlay {
         Row() {
           Text('完成')
             .fontSize(14)
-            .fontColor(Color.White)
+            .fontColor(this.palOnBrand)
             .padding({ left: 18, right: 18, top: 7, bottom: 7 })
             .borderRadius(16)
             .backgroundColor(this.palBrand)

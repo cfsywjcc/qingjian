@@ -11,10 +11,10 @@ import { Context } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { ImeState } from './ImeState';
 import { DeviceKind } from './DeviceKind';
-import { InputOptionsJson } from './SettingsJson';
+import { InputOptionsJson, TransferSettingsJson } from './SettingsJson';
 
-/** AGC「输入法应用内数据共享」批下来的 data-group-id；没申请到时 getPreferencesSync 会抛，走本地沙箱 */
-const DATA_GROUP_ID = 'qingjian_shared';
+/** 与签名 profile 的 data-group-ids 一致（开源鸿蒙 profile 为 qingjian）；不可用时 getPreferencesSync 会抛，走本地沙箱 */
+const DATA_GROUP_ID = 'qingjian';
 
 const STORE_NAME = 'qj_prefs';
 
@@ -33,6 +33,10 @@ export class ImePrefs {
   /** 设置写盘后的通知钩子：主应用与输入法扩展是两个进程，另一端要靠它知道设置变了
    *  （ImeSession.init 里挂上广播，避免 ImePrefs ↔ ImeSession 循环 import） */
   public static onSettingsPersisted: (() => void) | undefined = undefined;
+  /** 主应用写盘后把设置快照写进共享目录中转（EntryAbility 挂上；扩展不挂） */
+  public static onPersist: (() => void) | undefined = undefined;
+  /** 正在应用共享目录转来的设置：只落盘，不再广播/回写，避免两端来回写 */
+  public static applyingRemote: boolean = false;
 
   /** 进程内一次：InputMethodService.onCreate 与 EntryAbility.onCreate 各调一次 */
   public static init(context: Context): void {
@@ -101,8 +105,8 @@ export class ImePrefs {
     AppStorage.setOrCreate(ImeState.KEY_SOUND, ImePrefs.getBool('keyVibrate', true));
     AppStorage.setOrCreate(ImeState.KEY_CLICK_SOUND, ImePrefs.getBool('keySound', true));
     AppStorage.setOrCreate(ImeState.KEY_POPUP, ImePrefs.getBool('keyPopup', true));
-    // 缺省按设备：开源鸿蒙（缺系统底栏）开，鸿蒙 OS 关；存过值的老用户不变
-    AppStorage.setOrCreate(ImeState.FULL_FIT, ImePrefs.getBool('fullFit', DeviceKind.isOhos()));
+    // 缺省按设备厂商：华为设备关（商业版鸿蒙有系统底栏），其它设备开（开源鸿蒙缺系统底栏）；存过值的老用户不变
+    AppStorage.setOrCreate(ImeState.FULL_FIT, ImePrefs.getBool('fullFit', !DeviceKind.isHuawei()));
     // 标点键的键面与转换跟着这个开关走（KeyLayout 读 AppStorage 这一个键）
     AppStorage.setOrCreate(ImeState.FULL_WIDTH, ImePrefs.fullWidthPunctuation());
     AppStorage.setOrCreate(ImeState.KEEP_CHINESE, ImePrefs.getBool('keepChinese', true));
@@ -190,9 +194,15 @@ export class ImePrefs {
     } catch (err) {
       // 写盘失败不影响本次会话
     }
+    if (ImePrefs.applyingRemote) {
+      return;
+    }
     // 每次写盘都广播（防抖在钩子实现里）：另一端进程收到后重读配置
     if (ImePrefs.onSettingsPersisted !== undefined) {
       ImePrefs.onSettingsPersisted();
+    }
+    if (ImePrefs.onPersist !== undefined) {
+      ImePrefs.onPersist();
     }
   }
 
@@ -424,6 +434,7 @@ export class ImePrefs {
 
   public static setCandidateScale(scale: number): void {
     ImePrefs.setNumber('candidateScale', scale);
+    AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, scale);
   }
 
   public static keycapScale(): number {
@@ -561,7 +572,7 @@ export class ImePrefs {
     ImePrefs.setString('voiceProvider', provider);
   }
 
-  /** 本地模型当前档位：160ms（低延迟，缺省，随包自带）/ 480ms（高准确率） */
+  /** 本地模型当前档位：160ms（低延迟，缺省）/ 480ms（高准确率） */
   public static voiceLocalTier(): string {
     return ImePrefs.getString('voiceLocalTier', '160ms');
   }
@@ -618,5 +629,219 @@ export class ImePrefs {
 
   public static setStatusBarPos(x: number, y: number): void {
     ImePrefs.setString('statusBarPos', JSON.stringify([Math.round(x), Math.round(y)]));
+  }
+
+  // ---------- 共享目录中转：设置快照 ----------
+
+  /** 当前设置快照（写进 main-to-ime.json / ime-to-main.json，字段名同存储键） */
+  public static snapshot(): TransferSettingsJson {
+    const snapshot: TransferSettingsJson = {
+      scheme: ImePrefs.scheme(),
+      shuangpin: ImePrefs.shuangpinScheme(),
+      shuangpinRaw: ImePrefs.shuangpinRaw(),
+      wubiMixed: ImePrefs.wubiMixed(),
+      zhMode: ImePrefs.zhMode(),
+      trad: ImePrefs.getBool('trad', false),
+      tradVariant: ImePrefs.getString('tradVariant', 'taiwan'),
+      fuzzy: ImePrefs.fuzzyRules(),
+      domains: ImePrefs.domains(),
+      fullWidthPunct: ImePrefs.fullWidthPunctuation(),
+      englishInChinese: ImePrefs.getBool('englishInChinese', true),
+      learning: ImePrefs.getBool('learning', true),
+      holdSelections: ImePrefs.getBool('holdSelections', true),
+      spellingCorrection: ImePrefs.getBool('spellingCorrection', true),
+      followUps: ImePrefs.getBool('followUps', true),
+      learningLanguage: ImePrefs.learningLanguage(),
+      theme: ImePrefs.theme(),
+      kbScale: ImePrefs.keyboardScale(),
+      kbFloat: ImePrefs.keyboardFloat(),
+      keyVibrate: ImePrefs.getBool('keyVibrate', true),
+      keyVibrateLevel: ImePrefs.getNumber('keyVibrateLevel', 2),
+      keySound: ImePrefs.getBool('keySound', true),
+      keyPopup: ImePrefs.getBool('keyPopup', true),
+      keycapScale: ImePrefs.keycapScale(),
+      candidateScale: ImePrefs.candidateScale(),
+      fullFit: ImePrefs.getBool('fullFit', !DeviceKind.isHuawei()),
+      leftHand: ImePrefs.getBool('leftHand', false),
+      statusBar: ImePrefs.getBool('statusBar', true),
+      keepChinese: ImePrefs.getBool('keepChinese', true),
+      nineSide: ImePrefs.nineSide(),
+      hwGrid: ImePrefs.handwriteGrid(),
+      physKeys: ImePrefs.physKeys(),
+      clipboardLimit: ImePrefs.clipboardLimit(),
+      verboseLog: ImePrefs.getBool('verboseLog', false),
+      cloudBaseUrl: ImePrefs.cloudBaseUrl(),
+      cloudModel: ImePrefs.cloudModel(),
+      cloudPredict: ImePrefs.cloudPredict(),
+      glossFill: ImePrefs.glossFill(),
+      cloudWifiOnly: ImePrefs.cloudWifiOnly(),
+      voiceProvider: ImePrefs.voiceProvider(),
+      voiceResourceId: ImePrefs.voiceResourceId(),
+      voiceLocalTier: ImePrefs.voiceLocalTier(),
+      voiceLocalReady: ImePrefs.voiceLocalReady(),
+      voiceLocalDir: ImePrefs.voiceLocalDir(),
+      tools: ImePrefs.tools(),
+      contactsOn: ImePrefs.getBool('contactsOn', false)
+    };
+    return snapshot;
+  }
+
+  /**
+   * 应用另一端传来的设置快照：只写出现过的字段；期间不广播/不回写（applySnapshot 返回后调用方
+   * 再让引擎同步）。所有值仍走 typed setter，AppStorage 与 prefs 保持一致。
+   */
+  public static applySnapshot(s: TransferSettingsJson): void {
+    const prev = ImePrefs.applyingRemote;
+    ImePrefs.applyingRemote = true;
+    try {
+      if (s.scheme !== undefined) {
+        ImePrefs.setScheme(s.scheme);
+      }
+      if (s.shuangpin !== undefined) {
+        ImePrefs.setShuangpinScheme(s.shuangpin);
+      }
+      if (s.shuangpinRaw !== undefined) {
+        ImePrefs.setShuangpinRaw(s.shuangpinRaw);
+      }
+      if (s.wubiMixed !== undefined) {
+        ImePrefs.setWubiMixed(s.wubiMixed);
+      }
+      if (s.zhMode !== undefined) {
+        ImePrefs.setZhMode(s.zhMode);
+      }
+      if (s.trad !== undefined) {
+        AppStorage.setOrCreate(ImeState.TRAD, s.trad);
+        ImePrefs.setBool('trad', s.trad);
+      }
+      if (s.tradVariant !== undefined) {
+        ImePrefs.setStored('tradVariant', s.tradVariant);
+      }
+      if (s.fuzzy !== undefined) {
+        ImePrefs.setFuzzyRules(s.fuzzy);
+      }
+      if (s.domains !== undefined) {
+        ImePrefs.setDomains(s.domains);
+      }
+      if (s.fullWidthPunct !== undefined) {
+        ImePrefs.setFullWidthPunctuation(s.fullWidthPunct);
+      }
+      if (s.englishInChinese !== undefined) {
+        ImePrefs.setOptionFlag('englishInChinese', s.englishInChinese);
+      }
+      if (s.learning !== undefined) {
+        ImePrefs.setOptionFlag('learning', s.learning);
+      }
+      if (s.holdSelections !== undefined) {
+        ImePrefs.setOptionFlag('holdSelections', s.holdSelections);
+      }
+      if (s.spellingCorrection !== undefined) {
+        ImePrefs.setOptionFlag('spellingCorrection', s.spellingCorrection);
+      }
+      if (s.followUps !== undefined) {
+        ImePrefs.setOptionFlag('followUps', s.followUps);
+      }
+      if (s.learningLanguage !== undefined) {
+        ImePrefs.setLearningLanguage(s.learningLanguage);
+      }
+      if (s.theme !== undefined) {
+        ImePrefs.setTheme(s.theme);
+      }
+      if (s.kbScale !== undefined) {
+        ImePrefs.setKeyboardScale(s.kbScale);
+      }
+      if (s.kbFloat !== undefined) {
+        ImePrefs.setKeyboardFloat(s.kbFloat);
+      }
+      if (s.keyVibrate !== undefined) {
+        AppStorage.setOrCreate(ImeState.KEY_SOUND, s.keyVibrate);
+        ImePrefs.setBool('keyVibrate', s.keyVibrate);
+      }
+      if (s.keyVibrateLevel !== undefined) {
+        ImePrefs.setNumber('keyVibrateLevel', s.keyVibrateLevel);
+      }
+      if (s.keySound !== undefined) {
+        AppStorage.setOrCreate(ImeState.KEY_CLICK_SOUND, s.keySound);
+        ImePrefs.setBool('keySound', s.keySound);
+      }
+      if (s.keyPopup !== undefined) {
+        AppStorage.setOrCreate(ImeState.KEY_POPUP, s.keyPopup);
+        ImePrefs.setBool('keyPopup', s.keyPopup);
+      }
+      if (s.keycapScale !== undefined) {
+        ImePrefs.setKeycapScale(s.keycapScale);
+      }
+      if (s.candidateScale !== undefined) {
+        ImePrefs.setCandidateScale(s.candidateScale);
+      }
+      if (s.fullFit !== undefined) {
+        AppStorage.setOrCreate(ImeState.FULL_FIT, s.fullFit);
+        ImePrefs.setBool('fullFit', s.fullFit);
+      }
+      if (s.leftHand !== undefined) {
+        AppStorage.setOrCreate(ImeState.LEFT_HAND, s.leftHand);
+        ImePrefs.setBool('leftHand', s.leftHand);
+      }
+      if (s.statusBar !== undefined) {
+        AppStorage.setOrCreate(ImeState.STATUS_BAR, s.statusBar);
+        ImePrefs.setBool('statusBar', s.statusBar);
+      }
+      if (s.keepChinese !== undefined) {
+        AppStorage.setOrCreate(ImeState.KEEP_CHINESE, s.keepChinese);
+        ImePrefs.setBool('keepChinese', s.keepChinese);
+      }
+      if (s.nineSide !== undefined) {
+        ImePrefs.setNineSide(s.nineSide);
+      }
+      if (s.hwGrid !== undefined) {
+        ImePrefs.setHandwriteGrid(s.hwGrid);
+      }
+      if (s.physKeys !== undefined) {
+        ImePrefs.setPhysKeys(s.physKeys);
+      }
+      if (s.clipboardLimit !== undefined) {
+        ImePrefs.setClipboardLimit(s.clipboardLimit);
+      }
+      if (s.verboseLog !== undefined) {
+        ImePrefs.setBool('verboseLog', s.verboseLog);
+      }
+      if (s.cloudBaseUrl !== undefined) {
+        ImePrefs.setString('cloudBaseUrl', s.cloudBaseUrl);
+      }
+      if (s.cloudModel !== undefined) {
+        ImePrefs.setString('cloudModel', s.cloudModel);
+      }
+      if (s.cloudPredict !== undefined) {
+        ImePrefs.setBool('cloudPredict', s.cloudPredict);
+      }
+      if (s.glossFill !== undefined) {
+        ImePrefs.setBool('glossFill', s.glossFill);
+      }
+      if (s.cloudWifiOnly !== undefined) {
+        ImePrefs.setCloudWifiOnly(s.cloudWifiOnly);
+      }
+      if (s.voiceProvider !== undefined) {
+        ImePrefs.setString('voiceProvider', s.voiceProvider);
+      }
+      if (s.voiceResourceId !== undefined) {
+        ImePrefs.setString('voiceResourceId', s.voiceResourceId);
+      }
+      if (s.voiceLocalTier !== undefined) {
+        ImePrefs.setVoiceLocalTier(s.voiceLocalTier);
+      }
+      if (s.voiceLocalReady !== undefined) {
+        ImePrefs.setVoiceLocalReady(s.voiceLocalReady);
+      }
+      if (s.voiceLocalDir !== undefined) {
+        ImePrefs.setVoiceLocalDir(s.voiceLocalDir);
+      }
+      if (s.tools !== undefined) {
+        ImePrefs.setTools(s.tools);
+      }
+      if (s.contactsOn !== undefined) {
+        ImePrefs.setOptionFlag('contactsOn', s.contactsOn);
+      }
+    } finally {
+      ImePrefs.applyingRemote = prev;
+    }
   }
 }

@@ -220,19 +220,50 @@ fn install(
                 "bpe.model",
             ];
             let input = BufReader::new(File::open(source).map_err(|e| format!("打开失败：{e}"))?);
-            let mut decoder = bzip2::read::BzDecoder::new(input);
-            let mut archive = Archive::new(&mut decoder);
-            let mut got = 0usize;
-            for wanted in NEEDED {
-                let target = tmp.join(wanted);
-                match extract_named(&mut archive, wanted, &target) {
-                    Ok(_) => got += 1,
-                    Err(e) => {
-                        let _ = std::fs::remove_dir_all(&tmp);
-                        return Err(format!("语音模型缺 {wanted}：{e}"));
+            let decoder = bzip2::read::BzDecoder::new(input);
+            let mut archive = Archive::new(decoder);
+            // tar crate 只允许在归档开头调一次 entries()：单次遍历，按 basename 一次收齐五个文件。
+            let result = (|| -> Result<usize, String> {
+                let entries = archive
+                    .entries()
+                    .map_err(|e| format!("语音模型解包失败：{e}"))?;
+                let mut found = [false; NEEDED.len()];
+                for entry in entries {
+                    let mut entry = entry.map_err(|e| format!("语音模型解包失败：{e}"))?;
+                    if !entry.header().entry_type().is_file() {
+                        continue;
+                    }
+                    let path = entry
+                        .path()
+                        .map_err(|e| format!("语音模型解包失败：{e}"))?;
+                    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    let Some(index) = NEEDED.iter().position(|wanted| *wanted == name) else {
+                        continue;
+                    };
+                    if found[index] {
+                        continue;
+                    }
+                    let target = tmp.join(NEEDED[index]);
+                    let mut file =
+                        BufWriter::new(File::create(&target).map_err(|e| format!("写入失败：{e}"))?);
+                    std::io::copy(&mut entry, &mut file).map_err(|e| format!("解压失败：{e}"))?;
+                    file.flush().map_err(|e| format!("写入失败：{e}"))?;
+                    found[index] = true;
+                }
+                for (index, present) in found.iter().enumerate() {
+                    if !present {
+                        return Err(format!("语音模型缺 {}", NEEDED[index]));
                     }
                 }
-            }
+                Ok(found.iter().filter(|present| **present).count())
+            })();
+            let got = match result {
+                Ok(got) => got,
+                Err(message) => {
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    return Err(message);
+                }
+            };
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::rename(&tmp, &dir).map_err(|e| format!("安装失败：{e}"))?;
             Ok(format!("语音模型 {tier} 已安装（{got} 个文件）"))

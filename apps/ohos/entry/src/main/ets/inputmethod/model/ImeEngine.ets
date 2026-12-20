@@ -9,6 +9,8 @@ import { Native, NativeFrame, NativePalette } from './Native';
 export class ImeEngine {
   /** 输入会话句柄；0 是没装好，字母原样上屏 */
   public static handle: number = 0;
+  /** 是否运行在输入法扩展进程里（只有扩展能访问扩展沙箱的模型文件） */
+  public static extension: boolean = false;
   /** 随包数据目录与学习数据目录（store 出口按目录读，不要句柄），start 时记下 */
   public static dataDir: string = '';
   public static userDir: string = '';
@@ -22,6 +24,7 @@ export class ImeEngine {
 
   /** 建会话：随包数据目录 + 学习数据目录（InputMethodService.onCreate 调一次） */
   public static start(dataDir: string, userDir: string): void {
+    ImeEngine.extension = true;
     ImeEngine.dataDir = dataDir;
     ImeEngine.userDir = userDir;
     ImeEngine.handle = Native.create(dataDir, userDir);
@@ -37,6 +40,22 @@ export class ImeEngine {
   public static stop(): void {
     Native.destroy(ImeEngine.handle);
     ImeEngine.handle = 0;
+  }
+
+  /** 备份恢复前停掉引擎：销毁会把旧学习数据落盘，必须在覆盖恢复文件之前做 */
+  public static suspend(): void {
+    if (ImeEngine.handle !== 0) {
+      Native.destroy(ImeEngine.handle);
+      ImeEngine.handle = 0;
+    }
+  }
+
+  /** 恢复文件后按原目录重新建会话（选项 / 外观由 ImeSession.syncEngine 再交一遍） */
+  public static resume(): void {
+    if (!ImeEngine.extension || ImeEngine.handle !== 0) {
+      return;
+    }
+    ImeEngine.handle = Native.create(ImeEngine.dataDir, ImeEngine.userDir);
   }
 
   /** 输入框换了或键盘收起：丢组句、断上文、学习数据落盘 */

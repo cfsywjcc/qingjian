@@ -23,6 +23,9 @@ import { StripRenderer } from './StripRenderer';
 import { DesktopRenderer } from './DesktopRenderer';
 import { KeyFeedback } from './KeyFeedback';
 import { LocalVoiceStateFile } from './LocalVoiceState';
+import { ImeShare } from './ImeShare';
+import { ImeDataSync } from './ImeDataSync';
+import { ImeTransfer } from './ImeTransfer';
 import { Recorder } from './Recorder';
 
 export class ImeSession {
@@ -52,6 +55,14 @@ export class ImeSession {
     ImeState.init();
     Palette.refresh();
     ImeSession.subscribeSettingsChanged();
+    // 备份恢复完成后（异步）重新同步方案 / 外观 / 云端 / 语音
+    ImeTransfer.onRestored = (): void => {
+      ImeSession.syncEngine();
+    };
+    // 按需资源装好 / 删除后（异步）重同步语音等配置
+    ImeTransfer.onAssetsChanged = (): void => {
+      ImeSession.syncEngine();
+    };
     PanelController.resetHook = (): void => {
       // 编辑框随会话一起收起时恢复输入统计（同安卓 closeEditor → setMetered(true)）
       ImeSession.setMetered(true);
@@ -64,6 +75,10 @@ export class ImeSession {
       // 别留到下一次 setMode——那时往往正在组句，下发那一帧会按「方案切换」把拼音
       // 原样上屏、候选清空（展开列表空白就是它）
       ImeSession.syncNineKey();
+      // 学习数据已落盘：把最新统计/生词本快照写给主应用（共享目录中转）
+      if (ImeEngine.extension) {
+        ImeDataSync.publishStateSoon();
+      }
     };
     PanelController.startHook = (): void => {
       ImeSession.syncEngine();
@@ -103,6 +118,10 @@ export class ImeSession {
         if (ImeState.hasComposition()) {
           return;
         }
+        // 扩展进程先消费共享目录里的设置补丁/命令，再重读 prefs 并全量同步
+        if (ImeEngine.extension) {
+          ImeDataSync.consumePending();
+        }
         // 重读 prefs 并全量同步（方案 / 外观 / 云端 / 面板高度），幂等
         ImeSession.syncEngine();
       });
@@ -116,8 +135,16 @@ export class ImeSession {
     if (!ImeEngine.ready()) {
       return;
     }
+    // 主应用设置改动经共享目录中转：每次输入开始先消费待处理请求
+    // （广播可能丢，扩展进程常驻时 inputStart 不会重走 onCreate 的 ImeDataSync.sync）
+    if (ImeEngine.extension) {
+      ImeDataSync.consumePending();
+    }
     // 另一端进程（主应用设置页）可能刚写盘：重读 prefs，别拿旧缓存同步
     ImePrefs.reload();
+    // 主题 / 候选字号 / 配色可能刚被另一端改过（快照里没有 AppStorage 键的也要刷新）
+    AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, ImePrefs.candidateScale());
+    Palette.refresh();
     // 「监听物理键盘」可能刚被改过（另一端广播过来）：重新判定实体键盘，面板形态随之跟上
     void PhysicalDevice.refresh();
     // 这一批帧不是真实输入：期间压住桌面浮层显隐，避免会话一建立就冒空候选窗
@@ -204,8 +231,9 @@ export class ImeSession {
 
     const voiceKey = await SecretStore.get(SecretStore.VOICE_KEY);
     const provider = ImePrefs.voiceProvider();
-    // 主应用与输入法扩展没共享沙箱时 prefs 不通：以 dataDir 里的状态文件为准（主应用设置页写）
-    const fileState = ImeEngine.dataDir.length > 0 ? LocalVoiceStateFile.read(ImeEngine.dataDir) : null;
+    // 主应用与输入法扩展没共享沙箱时 prefs 不通：以共享状态目录里的状态文件为准（主应用设置页写）
+    const stateDir = ImeShare.stateDir(ImeEngine.dataDir);
+    const fileState = stateDir.length > 0 ? LocalVoiceStateFile.read(stateDir) : null;
     let voice: VoiceCfg | null = null;
     if (provider === 'volcengine' && voiceKey !== null && voiceKey.length > 0) {
       voice = {

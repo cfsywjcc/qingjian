@@ -147,7 +147,7 @@ export struct KeyCap {
 
   private inkColor(): ResourceColor {
     if (this.k.style === KeyStyle.ENTER) {
-      return Color.White;
+      return this.palOnBrand;
     }
     if (this.k.style === KeyStyle.ACCENT) {
       return this.palOnBrand;

@@ -211,7 +211,7 @@ export class ImeState {
   public static readonly KEY_CLICK_SOUND: string = 'imeKeyClickSound';
   /** 按键气泡 */
   public static readonly KEY_POPUP: string = 'imeKeyPopup';
-  /** 开源鸿蒙适配（原「全面屏适配」）：开源鸿蒙默认开、鸿蒙 OS 默认关 */
+  /** 开源鸿蒙适配（原「全面屏适配」）：华为设备默认关、其它设备默认开 */
   public static readonly FULL_FIT: string = 'imeFullFit';
   /** 中文标点全角（A3「中文标点」）：标点键的键面与转换跟着它走（KeyLayout 读） */
   public static readonly FULL_WIDTH: string = 'imeFullWidth';
@@ -407,8 +407,8 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.KEY_SOUND, true);
     AppStorage.setOrCreate(ImeState.KEY_CLICK_SOUND, true);
     AppStorage.setOrCreate(ImeState.KEY_POPUP, true);
-    // 开源鸿蒙缺系统底栏，缺省开适配；商业版鸿蒙有系统底栏，缺省关（老用户以存盘为准）
-    AppStorage.setOrCreate(ImeState.FULL_FIT, DeviceKind.isOhos());
+    // 开源鸿蒙适配缺省按设备厂商：华为设备关（商业版鸿蒙有系统底栏），其它设备开（缺系统底栏）
+    AppStorage.setOrCreate(ImeState.FULL_FIT, !DeviceKind.isHuawei());
     AppStorage.setOrCreate(ImeState.FULL_WIDTH, true);
     AppStorage.setOrCreate(ImeState.KEEP_CHINESE, true);
     AppStorage.setOrCreate<ClipItem[]>(ImeState.CLIPS, []);

@@ -9,28 +9,55 @@ import { Context } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { ImeEngine } from './ImeEngine';
 import { ImeShare } from './ImeShare';
+import { ImeTransfer } from './ImeTransfer';
 import { ContactJson, DictRequestJson, ManifestJson } from './SettingsJson';
 
 export class ImeDataSync {
-  /** onCreate 里调一次：导入 incoming/ 的词库、读通讯录 */
+  /** onCreate 里调一次：消费主应用请求（设置/命令）、导入 incoming/ 的词库、读通讯录、写状态快照 */
   public static sync(context: Context): void {
-    ImeDataSync.importIncoming(context);
+    ImeTransfer.consume();
+    const message = ImeDataSync.importIncoming(context);
     ImeDataSync.loadContacts(context);
+    ImeTransfer.publishState(message);
   }
 
-  /** 逐个导入主应用放进来的词库文件 */
-  private static importIncoming(context: Context): void {
+  /** 扩展收到设置广播时调用：消费主应用写进共享目录的请求；返回是否有新请求 */
+  public static consumePending(): boolean {
+    return ImeTransfer.consume();
+  }
+
+  /** 扩展把最新状态快照写回共享目录给主应用（输入结束 / 设置同步后） */
+  public static publishState(): void {
+    ImeTransfer.publishState();
+  }
+
+  /** 输入结束等高频路径上的写回防抖：学习数据落盘后把统计/生词本刷新给主应用 */
+  private static publishTimer: number = -1;
+
+  public static publishStateSoon(): void {
+    if (ImeDataSync.publishTimer !== -1) {
+      clearTimeout(ImeDataSync.publishTimer);
+    }
+    ImeDataSync.publishTimer = setTimeout((): void => {
+      ImeDataSync.publishTimer = -1;
+      ImeTransfer.publishState();
+    }, 400);
+  }
+
+  /** 逐个导入主应用放进来的词库文件，返回最后一条结果文案 */
+  private static importIncoming(context: Context): string {
     const incoming = ImeShare.incomingDir(context);
     if (incoming === '') {
-      return;
+      return '';
     }
     let names: string[] = [];
     try {
       names = fileIo.listFileSync(incoming).filter((name: string): boolean =>
         !name.startsWith('.'));
     } catch (err) {
-      return; // 目录还不存在：主应用还没导入过
+      return ''; // 目录还不存在：主应用还没导入过
     }
+    let message = '';
     for (const name of names) {
       const path = `${incoming}/${name}`;
       try {
@@ -39,14 +66,17 @@ export class ImeDataSync {
         // 导完删源文件（成败都删，避免反复重导；结果在内核日志里）
         fileIo.unlinkSync(path);
         if (raw !== null) {
-          ImeDataSync.note(context, `已导入 ${name}`);
+          message = `已导入 ${name}`;
         } else {
-          ImeDataSync.note(context, `${name} 导入失败`);
+          message = `${name} 导入失败`;
         }
+        ImeDataSync.note(context, message);
       } catch (err) {
-        ImeDataSync.note(context, `${name} 导入失败`);
+        message = `${name} 导入失败`;
+        ImeDataSync.note(context, message);
       }
     }
+    return message;
   }
 
   /** 读主应用选的联系人名字，交进引擎（读不到就算了，读到几个算几个） */

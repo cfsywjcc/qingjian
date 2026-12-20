@@ -16,8 +16,14 @@ import http from '@ohos.net.http';
 import { fileIo } from '@kit.CoreFileKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
+import { ImePrefs } from '../inputmethod/model/ImePrefs';
+import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeState } from '../inputmethod/model/ImeState';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
+import { LocalVoiceStateFile } from '../inputmethod/model/LocalVoiceState';
 import { AssetRequest, AssetResult, AssetState, Native } from '../inputmethod/model/Native';
+import { TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { ASSET_SOURCES, AssetSource, asrSha, asrUrl, asrUrls } from './AssetSources';
 import { installAssetAsync } from './AssetInstall';
 import { SetChip, SetFoot, SetGroup, SetGroupTitle } from './SettingsUI';
@@ -44,12 +50,23 @@ struct AssetCard {
   private req: http.HttpRequest | null = null;
   /** 当前这次下载的中断入口（取消时调，让 await 的 Promise 立刻落地） */
   private cancelCurrent: (() => void) | null = null;
+  /** 是否在输入法扩展进程里：主应用经共享目录把下载文件交给扩展安装 */
+  private inExtension: boolean = false;
 
   aboutToAppear(): void {
+    this.inExtension = ImeEngine.extension;
+    if (!this.inExtension) {
+      ImeTransfer.hydrateSettings();
+    }
     const tiers: string[] | undefined = this.source.tiers;
     this.tier = tiers !== undefined && tiers.length > 0 ? tiers[0] : '';
     this.url = this.source.urls.length > 0 ? this.source.urls[0] : '';
     if (this.source.kind === 'asr') {
+      // 重进页面时沿用当前档位，避免装好的 480ms 因默认回 160ms 看起来像「没了」
+      const saved = ImePrefs.voiceLocalTier();
+      if (tiers !== undefined && tiers.indexOf(saved) >= 0) {
+        this.tier = saved;
+      }
       this.url = asrUrls(this.tier)[0];
     }
     this.refresh();
@@ -95,15 +112,94 @@ struct AssetCard {
     return this.received > 0 ? `下载中 · 已收 ${mb(this.received)} MB` : '正在连接…';
   }
 
-  /** 是否已装上（内核查文件） */
+  private assetKey(): string {
+    return this.tier.length > 0 ? `${this.source.kind}:${this.tier}` : this.source.kind;
+  }
+
+  /** 是否已装上：扩展里查内核；主应用读扩展写来的状态快照 */
   private refresh(): void {
-    if (this.dataDir.length === 0) {
+    if (this.inExtension) {
+      if (this.dataDir.length === 0) {
+        return;
+      }
+      const req: AssetRequest = { op: 'status', kind: this.source.kind, data_dir: this.dataDir, tier: this.tier };
+      const res = Native.asset(req);
+      const state = res.state as AssetState | undefined;
+      this.installed = state?.installed ?? false;
       return;
     }
-    const req: AssetRequest = { op: 'status', kind: this.source.kind, data_dir: this.dataDir, tier: this.tier };
-    const res = Native.asset(req);
-    const state = res.state as AssetState | undefined;
-    this.installed = state?.installed ?? false;
+    const state = ImeTransfer.readState();
+    this.installed = false;
+    if (state !== null && state.assets !== undefined) {
+      const key = this.assetKey();
+      for (const item of state.assets) {
+        if (item.key === key) {
+          this.installed = item.installed;
+        }
+      }
+    }
+  }
+
+  /** 主应用：轮询扩展的安装结果；ok 成功 / failed 失败 / pending 扩展没在跑（已排队） */
+  private async waitRemoteInstall(key: string): Promise<string> {
+    const start = Date.now();
+    let sawPending = false;
+    while (Date.now() - start < 30000) {
+      await new Promise<void>((resolve: () => void): void => {
+        setTimeout((): void => {
+          resolve();
+        }, 250);
+      });
+      const state = ImeTransfer.readState();
+      if (state !== null) {
+        if (state.assetPending === key) {
+          sawPending = true;
+        }
+        if (state.assets !== undefined) {
+          for (const item of state.assets) {
+            if (item.key === key && item.installed) {
+              return 'ok';
+            }
+          }
+        }
+        if (sawPending && state.assetPending === '' && state.assetMessage !== undefined
+          && state.assetMessage.indexOf('失败') >= 0) {
+          this.message = state.assetMessage;
+          return 'failed';
+        }
+      }
+      if (!sawPending && Date.now() - start > 1500) {
+        return 'pending';
+      }
+    }
+    return sawPending ? 'failed' : 'pending';
+  }
+
+  /** 下载前确认，避免误触直接消耗流量 */
+  private confirmStart(url: string): void {
+    const from = url.length > 0 ? url : this.url;
+    if (from.length === 0) {
+      this.start(url);
+      return;
+    }
+    const size = this.source.bytes > 0
+      ? `约 ${(this.source.bytes / 1048576).toFixed(1)} MB`
+      : this.source.installed;
+    AlertDialog.show({
+      title: `下载${this.source.name}`,
+      message: `将联网下载${this.source.name}（${size}）。建议在 Wi-Fi 环境下下载，确定继续吗？`,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '下载',
+        action: (): void => {
+          this.start(url);
+        }
+      }
+    });
   }
 
   /** 点一键下载：先把「开始了」画出来，再干可能抛错的事 */
@@ -116,9 +212,15 @@ struct AssetCard {
       this.message = '没有可用的下载地址';
       return;
     }
-    if (this.dataDir.length === 0 || this.tmpDir.length === 0) {
-      this.message = '拿不到应用目录，下载不了';
-      this.toast('拿不到应用目录');
+    if (this.inExtension) {
+      if (this.dataDir.length === 0 || this.tmpDir.length === 0) {
+        this.message = '拿不到应用目录，下载不了';
+        this.toast('拿不到应用目录');
+        return;
+      }
+    } else if (ImeShare.assetDir().length === 0) {
+      this.message = '共享目录不可用，请在输入法面板里下载';
+      this.toast(this.message);
       return;
     }
     this.busy = true;
@@ -129,15 +231,16 @@ struct AssetCard {
     this.run(from);
   }
 
-  /** 异步主体：失败自动换备源，收完交内核安装 */
+  /** 异步主体：失败自动换备源，收完交内核安装；主应用交给扩展安装 */
   private async run(firstUrl: string): Promise<void> {
     try {
+      const targetDir = this.inExtension ? this.tmpDir : ImeShare.assetDir();
       try {
-        await fileIo.mkdir(this.tmpDir);
+        await fileIo.mkdir(targetDir);
       } catch (err) {
         // 已存在
       }
-      const target = `${this.tmpDir}/${this.fileName()}`;
+      const target = `${targetDir}/${this.fileName()}`;
       const urls = this.source.kind === 'asr'
         ? asrUrls(this.tier)
         : [firstUrl].concat(this.source.urls.filter((u: string): boolean => u !== firstUrl));
@@ -147,14 +250,70 @@ struct AssetCard {
         try {
           this.message = '正在连接…';
           await this.downloadOne(candidate, target);
+          if (!this.inExtension) {
+            const cmd: TransferCommandJson = {
+              id: Date.now(),
+              op: 'installAsset',
+              target: this.source.kind,
+              tier: this.tier,
+              paths: [target],
+              sha256: this.sha256()
+            };
+            if (!ImeTransfer.sendCommand(cmd)) {
+              this.message = '共享目录不可用，无法提交安装';
+              this.toast(this.message);
+              return;
+            }
+            this.message = '已下载，正在安装…';
+            const outcome = await this.waitRemoteInstall(this.assetKey());
+            if (outcome === 'ok') {
+              try {
+                fileIo.unlinkSync(target);
+              } catch (err) {
+                // 已由扩展删除
+              }
+              ImeTransfer.hydrateSettings();
+              this.message = '已安装';
+              this.toast('安装完成');
+              this.refresh();
+            } else if (outcome === 'failed') {
+              try {
+                fileIo.unlinkSync(target);
+              } catch (err) {
+                // 已由扩展删除
+              }
+              this.toast(this.message.length > 0 ? this.message : '安装失败');
+            } else {
+              this.message = '已下载，打开一次输入法后自动安装';
+              this.toast(this.message);
+            }
+            return;
+          }
           const req: AssetRequest = {
             op: 'install', kind: this.source.kind, data_dir: this.dataDir,
             src: target, tier: this.tier, sha256: this.sha256()
           };
           this.message = '正在校验并解包…';
           const res: AssetResult = this.source.kind === 'asr' ? await installAssetAsync(req) : Native.asset(req);
+          try {
+            fileIo.unlinkSync(target);
+          } catch (err) {
+            // 下载临时文件已删或删不掉
+          }
           this.message = res.ok ? res.message : `安装失败：${res.message}`;
           if (res.ok) {
+            if (this.source.kind === 'asr') {
+              // 语音模型装好后同步配置（共享沙箱下主应用与输入法扩展都能读到）
+              const dir = `${this.dataDir}/models/asr/${this.tier}`;
+              ImePrefs.setVoiceLocalTier(this.tier);
+              ImePrefs.setVoiceLocalDir(dir);
+              ImePrefs.setVoiceLocalReady(true);
+              ImePrefs.setVoiceProvider('local');
+              LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
+                enabled: true, tier: this.tier, dir: dir
+              });
+              await ImeSession.applyCloudVoice();
+            }
             this.toast(res.message);
             this.refresh();
           } else {
@@ -162,6 +321,11 @@ struct AssetCard {
           }
           return;
         } catch (err) {
+          try {
+            fileIo.unlinkSync(target);
+          } catch (unlinkErr) {
+            // 没下完的临时文件删不掉不影响下次重下
+          }
           const text = String(err);
           const cancelled = text.indexOf('已取消') >= 0;
           this.message = cancelled ? '已取消' : `下载失败：${text}`;
@@ -281,10 +445,63 @@ struct AssetCard {
     this.message = '已取消';
   }
 
-  private remove(): void {
+  /** 删除前确认，并提醒先到主应用备份到本地 */
+  private confirmRemove(): void {
+    AlertDialog.show({
+      title: '删除下载的资源',
+      message: '删除后需要重新下载才能恢复。建议先到主应用「设置 → 数据」里备份到本地（完整备份或对应备份），再删除。确定要删除吗？',
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        action: (): void => {
+          this.remove();
+        }
+      }
+    });
+  }
+
+  private async remove(): Promise<void> {
+    if (!this.inExtension) {
+      const cmd: TransferCommandJson = {
+        id: Date.now(),
+        op: 'removeAsset',
+        target: this.source.kind,
+        tier: this.tier
+      };
+      if (!ImeTransfer.sendCommand(cmd)) {
+        this.message = '共享目录不可用，无法删除';
+        this.toast(this.message);
+        return;
+      }
+      await new Promise<void>((resolve: () => void): void => {
+        setTimeout((): void => {
+          resolve();
+        }, 1200);
+      });
+      ImeTransfer.hydrateSettings();
+      this.refresh();
+      this.message = this.installed ? '已提交删除，打开一次输入法后生效' : '已删除';
+      this.toast(this.message);
+      return;
+    }
     const req: AssetRequest = { op: 'remove', kind: this.source.kind, data_dir: this.dataDir, tier: this.tier };
     const res = Native.asset(req);
     this.message = res.ok ? '已删除' : `删除失败：${res.message}`;
+    if (res.ok && this.source.kind === 'asr') {
+      if (ImePrefs.voiceLocalTier() === this.tier) {
+        ImePrefs.setVoiceLocalReady(false);
+      }
+      LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
+        enabled: ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady(),
+        tier: ImePrefs.voiceLocalTier(),
+        dir: ImePrefs.voiceLocalDir()
+      });
+      await ImeSession.applyCloudVoice();
+    }
     this.refresh();
   }
 
@@ -372,11 +589,11 @@ struct AssetCard {
       } else {
         Row({ space: 10 }) {
           if (this.installed) {
-            Text('删除').fontSize(14).fontColor($r('app.color.set_fresh'))
+            Text('删除').fontSize(14).fontColor($r('app.color.set_danger'))
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .backgroundColor($r('app.color.set_fresh_soft')).borderRadius(8)
               .onClick((): void => {
-                this.remove();
+                this.confirmRemove();
               })
           }
           if (this.url.length > 0) {
@@ -384,7 +601,7 @@ struct AssetCard {
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .backgroundColor($r('app.color.set_brand_soft')).borderRadius(8)
               .onClick((): void => {
-                this.start('');
+                this.confirmStart('');
               })
           }
           Text(this.customOpen ? '收起' : '自定义…').fontSize(14).fontColor($r('app.color.set_sub'))
@@ -430,7 +647,7 @@ struct AssetCard {
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .backgroundColor($r('app.color.set_brand_soft')).borderRadius(8)
             .onClick((): void => {
-              this.start(this.customUrl);
+              this.confirmStart(this.customUrl);
             })
         }
         .width('100%')
@@ -458,8 +675,17 @@ export struct AssetDownloadSettingsPage {
   private engineLine: string = '';
   private dictLine: string = '';
   private bootLine: string = '';
+  /** 是否在输入法扩展进程里 */
+  private inExtension: boolean = false;
 
   aboutToAppear(): void {
+    this.inExtension = ImeEngine.extension;
+    if (!this.inExtension) {
+      ImeTransfer.hydrateSettings();
+    }
+    // 另一进程可能刚改过配置，进页先重读共享 prefs
+    ImePrefs.reload();
+    // 资源与模型都放输入法扩展沙箱（ImeEngine.dataDir），共享沙箱只用于传状态
     let dir = ImeEngine.dataDir;
     if (dir.length === 0) {
       const ctx = this.getUIContext().getHostContext();
@@ -519,22 +745,26 @@ export struct AssetDownloadSettingsPage {
         SetFoot({ label: '装好后下次唤起输入法生效。只从上面写的地址取文件，不做别的联网。' })
         SetFoot({ label: '链接失效时：照「下载文件」的名字去项目仓库 Release 或 ModelScope 找同一份，用「自定义…」填新链接。' })
         SetFoot({ label: '校验不通过不会覆盖已装资源。基础词库、英文词表、成语与手写模型已随包，这里不用再下。' })
-        SetGroupTitle({ label: '状态诊断' })
-        SetGroup() {
-          Column({ space: 6 }) {
-            Text(`引擎：${this.engineLine}`).fontSize(12)
-              .fontColor(ImeEngine.handle > 0 ? $r('app.color.set_sub') : $r('app.color.set_fresh'))
-              .width('100%')
-            Text(`基础词库：${this.dictLine}`).fontSize(12)
-              .fontColor(this.dictLine.indexOf('缺失') >= 0 ? $r('app.color.set_fresh') : $r('app.color.set_sub'))
-              .width('100%')
-            Text(`数据目录：${this.dataDir.length > 0 ? this.dataDir : '（空）'}`)
-              .fontSize(11).fontColor($r('app.color.set_faint')).width('100%')
-            Text(`随包解包：${this.bootLine}`).fontSize(11).fontColor($r('app.color.set_faint')).width('100%')
+        if (this.inExtension) {
+          SetGroupTitle({ label: '状态诊断' })
+          SetGroup() {
+            Column({ space: 6 }) {
+              Text(`引擎：${this.engineLine}`).fontSize(12)
+                .fontColor(ImeEngine.handle > 0 ? $r('app.color.set_sub') : $r('app.color.set_fresh'))
+                .width('100%')
+              Text(`基础词库：${this.dictLine}`).fontSize(12)
+                .fontColor(this.dictLine.indexOf('缺失') >= 0 ? $r('app.color.set_fresh') : $r('app.color.set_sub'))
+                .width('100%')
+              Text(`数据目录：${this.dataDir.length > 0 ? this.dataDir : '（空）'}`)
+                .fontSize(11).fontColor($r('app.color.set_faint')).width('100%')
+              Text(`随包解包：${this.bootLine}`).fontSize(11).fontColor($r('app.color.set_faint')).width('100%')
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .alignItems(HorizontalAlign.Start)
           }
-          .width('100%')
-          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-          .alignItems(HorizontalAlign.Start)
+        } else {
+          SetFoot({ label: '资源与模型由输入法扩展管理：主应用下载后自动交给扩展安装；扩展没运行时，打开一次键盘后自动完成。' })
         }
         Column().height(24)
       }

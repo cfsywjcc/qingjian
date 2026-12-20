@@ -11,7 +11,8 @@ import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeShare } from '../inputmethod/model/ImeShare';
-import { DictRequestJson } from '../inputmethod/model/SettingsJson';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
+import { DictRequestJson, TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
 
 /** ContactPicker 选回的联系人（只用 fullName） */
@@ -48,16 +49,26 @@ export struct DictSettingsPage {
 
   aboutToAppear(): void {
     this.context = this.getUIContext().getHostContext() as Context;
+    if (!ImeEngine.extension) {
+      ImeTransfer.hydrateSettings();
+    }
     this.enabledDomains = ImePrefs.domains();
     this.contactsOn = ImePrefs.optionFlag('contactsOn', false);
     this.reload();
   }
 
-  /** 词库列表：读扩展的学习目录（共享沙箱没批时扩展目录主应用也读不到，列表为空） */
+  /** 词库列表：扩展进程直接读；主应用读扩展写出的状态快照 */
   private reload(): void {
-    const request: DictRequestJson = { op: 'list' };
-    const raw = ImeEngine.dictionariesAt(ImeEngine.dataDir, ImeEngine.userDir, request);
-    this.page = raw === null ? null : raw as DictPage;
+    if (ImeEngine.extension) {
+      const request: DictRequestJson = { op: 'list' };
+      const raw = ImeEngine.dictionariesAt(ImeEngine.dataDir, ImeEngine.userDir, request);
+      this.page = raw === null ? null : raw as DictPage;
+      return;
+    }
+    const state = ImeTransfer.readState();
+    if (state !== null && state.dicts !== undefined) {
+      this.page = state.dicts as DictPage;
+    }
   }
 
   /** 开 / 关一个领域词库（随 InputOptions 交进引擎） */
@@ -122,24 +133,47 @@ export struct DictSettingsPage {
     }
   }
 
-  /** 删除一个导入词库：请求直接给内核（扩展目录主应用删不掉时提示） */
+  /** 删除一个导入词库：扩展进程直接删；主应用写删除命令交给扩展 */
   private removeDict(id: string): void {
-    const request: DictRequestJson = { remove: id };
-    const raw = ImeEngine.dictionariesAt(ImeEngine.dataDir, ImeEngine.userDir, request);
-    if (raw !== null) {
-      this.page = raw as DictPage;
-      this.toast = (raw as DictPage).message;
-    } else {
-      this.toast = '主应用读不到输入法的词库目录（共享沙箱没批），请在输入法里删';
+    if (ImeEngine.extension) {
+      const request: DictRequestJson = { remove: id };
+      const raw = ImeEngine.dictionariesAt(ImeEngine.dataDir, ImeEngine.userDir, request);
+      if (raw !== null) {
+        this.page = raw as DictPage;
+        this.toast = (raw as DictPage).message;
+      } else {
+        this.toast = '删除词库失败';
+      }
+      return;
+    }
+    const cmd: TransferCommandJson = { id: Date.now(), op: 'removeDict', target: id };
+    const ok = ImeTransfer.sendCommand(cmd);
+    this.toast = ok ? '已请求删除，唤起输入法后生效' : '共享目录不可用，无法删除';
+  }
+
+  /** 把联系人名字写进共享目录 contacts.json（扩展启动时读取） */
+  private writeContacts(names: string[]): boolean {
+    const path = ImeShare.contactsPath(this.context);
+    if (path === '') {
+      return false;
+    }
+    try {
+      const file = fileIo.openSync(path,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      fileIo.writeSync(file.fd, JSON.stringify(names));
+      fileIo.closeSync(file);
+      return true;
+    } catch (err) {
+      return false;
     }
   }
 
-  /** 通讯录：ContactPicker 选人，写进共享沙箱，扩展 inputStart 读进来 */
+  /** 通讯录：ContactPicker 选人，写进共享目录，扩展启动 / 同步时读进来 */
   private async pickContacts(on: boolean): Promise<void> {
     this.contactsOn = on;
     ImePrefs.setOptionFlag('contactsOn', on);
     if (!on) {
-      ImePrefs.setStored('contacts', '[]');
+      this.writeContacts([]);
       return;
     }
     if (this.context === undefined || ImeShare.contactsPath(this.context) === '') {
@@ -159,7 +193,10 @@ export struct DictSettingsPage {
           names.push(fullName);
         }
       }
-      ImePrefs.setStored('contacts', JSON.stringify(names));
+      if (!this.writeContacts(names)) {
+        this.toast = '通讯录写入共享目录失败';
+        return;
+      }
       this.toast = `已选 ${names.length} 位联系人，下次唤起输入法时生效`;
     } catch (err) {
       this.toast = '没选联系人';
@@ -215,7 +252,7 @@ export struct DictSettingsPage {
 
                   Text('删除')
                     .fontSize(14)
-                    .fontColor($r('app.color.set_fresh'))
+                    .fontColor($r('app.color.set_danger'))
                     .padding(8)
                     .onClick((): void => {
                       this.removeDict(entry.id);

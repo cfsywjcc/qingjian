@@ -10,7 +10,10 @@ import { fileIo } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { AssetRequest, AssetResult, AssetState, Native } from '../inputmethod/model/Native';
+import { TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { asrFileName, asrSha, asrUrls } from './AssetSources';
 import { installAssetAsync } from './AssetInstall';
 import { LocalVoiceStateFile } from '../inputmethod/model/LocalVoiceState';
@@ -28,6 +31,8 @@ export struct AsrModelCard {
   sizeText: string = '约 128 MB';
   dataDir: string = '';
   tmpDir: string = '';
+  /** 是否在输入法扩展进程里：主应用看不到扩展沙箱文件，只能按共享状态展示 */
+  inExtension: boolean = true;
   /** 父页在任一卡片状态变化后自增，两档卡片据此互相同步「另一档已装」 */
   @Prop @Watch('onTick') tick: number = 0;
   /** 下载 / 删除 / 启用后通知父页刷新（父页用来更新 tick 与提示） */
@@ -79,12 +84,35 @@ export struct AsrModelCard {
     return state?.installed ?? false;
   }
 
-  /** 是否已装：自己看档位目录，另一档看「已装」来禁止同时装两份；当前是否启用看 ImePrefs */
+  /** 是否已装：扩展里看档位目录；主应用读扩展写进共享状态快照的 assets；当前是否启用看 ImePrefs */
   private refresh(): void {
-    this.installed = this.status(this.tier);
-    this.otherInstalled = this.status(this.tier === '160ms' ? '480ms' : '160ms');
+    const other = this.tier === '160ms' ? '480ms' : '160ms';
+    if (this.inExtension) {
+      this.installed = this.status(this.tier);
+      this.otherInstalled = this.status(other);
+    } else {
+      ImeTransfer.hydrateSettings();
+      const state = ImeTransfer.readState();
+      if (state !== null && state.assets !== undefined) {
+        this.installed = false;
+        this.otherInstalled = false;
+        for (const item of state.assets) {
+          if (item.key === `asr:${this.tier}`) {
+            this.installed = item.installed;
+          }
+          if (item.key === `asr:${other}`) {
+            this.otherInstalled = item.installed;
+          }
+        }
+      } else {
+        const ready = ImePrefs.voiceLocalReady();
+        const activeTier = ImePrefs.voiceLocalTier();
+        this.installed = ready && activeTier === this.tier;
+        this.otherInstalled = ready && activeTier === other;
+      }
+    }
     this.active = this.installed && ImePrefs.voiceProvider() === 'local'
-      && ImePrefs.voiceLocalReady() && ImePrefs.voiceLocalTier() === this.tier;
+      && ImePrefs.voiceLocalTier() === this.tier;
   }
 
   private receivedText(): string {
@@ -95,14 +123,39 @@ export struct AsrModelCard {
     return this.received > 0 ? `下载中 · 已收 ${mb(this.received)} MB` : '正在连接…';
   }
 
+  /** 下载前确认，避免误触直接消耗流量 */
+  private confirmStart(): void {
+    AlertDialog.show({
+      title: '下载本地语音模型',
+      message: `将联网下载本地语音模型（${this.tier}，${this.sizeText}），下载后自动启用本地识别。建议在 Wi-Fi 环境下下载，确定继续吗？`,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '下载',
+        action: (): void => {
+          this.start();
+        }
+      }
+    });
+  }
+
   /** 点下载：先把界面切到下载中，再去干可能抛错的事 */
   private start(): void {
     if (this.busy) {
       return;
     }
-    if (this.dataDir.length === 0 || this.tmpDir.length === 0) {
-      this.message = '拿不到应用目录，下载不了';
-      this.toast('拿不到应用目录');
+    if (this.inExtension) {
+      if (this.dataDir.length === 0 || this.tmpDir.length === 0) {
+        this.message = '拿不到应用目录，下载不了';
+        this.toast('拿不到应用目录');
+        return;
+      }
+    } else if (ImeShare.assetDir().length === 0) {
+      this.message = '共享目录不可用，请在输入法面板 → 设置 → 资源下载 中下载';
+      this.toast(this.message);
       return;
     }
     if (this.installed || this.otherInstalled) {
@@ -116,15 +169,51 @@ export struct AsrModelCard {
     this.run();
   }
 
-  /** 异步主体：按主源 / 备源顺序试，收完交内核校验安装；装好自动启用本地识别 */
+  /** 主应用：轮询扩展安装结果；ok 成功 / failed 失败 / pending 扩展没在跑（已排队） */
+  private async waitRemoteInstall(key: string): Promise<string> {
+    const start = Date.now();
+    let sawPending = false;
+    while (Date.now() - start < 30000) {
+      await new Promise<void>((resolve: () => void): void => {
+        setTimeout((): void => {
+          resolve();
+        }, 250);
+      });
+      const state = ImeTransfer.readState();
+      if (state !== null) {
+        if (state.assetPending === key) {
+          sawPending = true;
+        }
+        if (state.assets !== undefined) {
+          for (const item of state.assets) {
+            if (item.key === key && item.installed) {
+              return 'ok';
+            }
+          }
+        }
+        if (sawPending && state.assetPending === '' && state.assetMessage !== undefined
+          && state.assetMessage.indexOf('失败') >= 0) {
+          this.message = state.assetMessage;
+          return 'failed';
+        }
+      }
+      if (!sawPending && Date.now() - start > 1500) {
+        return 'pending';
+      }
+    }
+    return sawPending ? 'failed' : 'pending';
+  }
+
+  /** 异步主体：按主源 / 备源顺序试，收完交内核校验安装；主应用交给扩展安装 */
   private async run(): Promise<void> {
     try {
+      const targetDir = this.inExtension ? this.tmpDir : ImeShare.assetDir();
       try {
-        await fileIo.mkdir(this.tmpDir);
+        await fileIo.mkdir(targetDir);
       } catch (err) {
         // 已存在
       }
-      const target = `${this.tmpDir}/${asrFileName(this.tier)}`;
+      const target = `${targetDir}/${asrFileName(this.tier)}`;
       const urls = asrUrls(this.tier);
       for (const candidate of urls) {
         this.req?.destroy();
@@ -132,18 +221,63 @@ export struct AsrModelCard {
         try {
           this.message = '正在连接…';
           await this.downloadOne(candidate, target);
+          if (!this.inExtension) {
+            const cmd: TransferCommandJson = {
+              id: Date.now(),
+              op: 'installAsset',
+              target: 'asr',
+              tier: this.tier,
+              paths: [target],
+              sha256: asrSha(this.tier)
+            };
+            if (!ImeTransfer.sendCommand(cmd)) {
+              this.message = '共享目录不可用，无法提交安装';
+              this.toast(this.message);
+              return;
+            }
+            this.message = '已下载，正在安装…';
+            const outcome = await this.waitRemoteInstall(`asr:${this.tier}`);
+            if (outcome === 'ok') {
+              try {
+                fileIo.unlinkSync(target);
+              } catch (err) {
+                // 已由扩展删除
+              }
+              ImeTransfer.hydrateSettings();
+              this.message = '模型已装好，已启用本地识别';
+              this.toast('模型已装好，已启用本地识别');
+              this.refresh();
+              this.onChanged();
+            } else if (outcome === 'failed') {
+              try {
+                fileIo.unlinkSync(target);
+              } catch (err) {
+                // 已由扩展删除
+              }
+              this.toast(this.message.length > 0 ? this.message : '安装失败');
+            } else {
+              this.message = '已下载，打开一次输入法后自动安装';
+              this.toast(this.message);
+            }
+            return;
+          }
           const req: AssetRequest = {
             op: 'install', kind: 'asr', data_dir: this.dataDir,
             src: target, tier: this.tier, sha256: asrSha(this.tier)
           };
           this.message = '正在校验并解包…';
           const res: AssetResult = await installAssetAsync(req);
+          try {
+            fileIo.unlinkSync(target);
+          } catch (err) {
+            // 下载临时文件已删或删不掉
+          }
           if (res.ok) {
             ImePrefs.setVoiceLocalTier(this.tier);
             ImePrefs.setVoiceLocalDir(`${this.dataDir}/models/asr/${this.tier}`);
             ImePrefs.setVoiceLocalReady(true);
             ImePrefs.setVoiceProvider('local');
-            LocalVoiceStateFile.write(this.dataDir, {
+            LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
               enabled: true, tier: this.tier, dir: `${this.dataDir}/models/asr/${this.tier}`
             });
             this.message = res.message;
@@ -157,6 +291,11 @@ export struct AsrModelCard {
           }
           return;
         } catch (err) {
+          try {
+            fileIo.unlinkSync(target);
+          } catch (unlinkErr) {
+            // 没下完的临时文件删不掉不影响下次重下
+          }
           this.req?.destroy();
           this.req = null;
           const text = String(err);
@@ -279,12 +418,16 @@ export struct AsrModelCard {
     if (this.busy || !this.installed) {
       return;
     }
+    // 主应用不持有模型文件：沿用扩展安装时写入的绝对路径，不能用主应用自己的 dataDir 覆盖
+    const dir = this.inExtension ? `${this.dataDir}/models/asr/${this.tier}` : ImePrefs.voiceLocalDir();
     ImePrefs.setVoiceLocalTier(this.tier);
-    ImePrefs.setVoiceLocalDir(`${this.dataDir}/models/asr/${this.tier}`);
+    if (dir.length > 0) {
+      ImePrefs.setVoiceLocalDir(dir);
+    }
     ImePrefs.setVoiceLocalReady(true);
     ImePrefs.setVoiceProvider('local');
-    LocalVoiceStateFile.write(this.dataDir, {
-      enabled: true, tier: this.tier, dir: `${this.dataDir}/models/asr/${this.tier}`
+    LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
+      enabled: true, tier: this.tier, dir: dir
     });
     this.message = '已启用本地识别';
     await ImeSession.applyCloudVoice();
@@ -292,8 +435,51 @@ export struct AsrModelCard {
     this.onChanged();
   }
 
+  /** 删除前确认，并提醒先到主应用备份到本地 */
+  private confirmRemove(): void {
+    AlertDialog.show({
+      title: '删除本地语音模型',
+      message: '删除后需要重新下载才能恢复。建议先到主应用「设置 → 数据」里备份到本地（完整备份或对应备份），再删除。确定要删除吗？',
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        action: (): void => {
+          this.remove();
+        }
+      }
+    });
+  }
+
   private async remove(): Promise<void> {
     if (this.busy || !this.installed) {
+      return;
+    }
+    if (!this.inExtension) {
+      const cmd: TransferCommandJson = {
+        id: Date.now(),
+        op: 'removeAsset',
+        target: 'asr',
+        tier: this.tier
+      };
+      if (!ImeTransfer.sendCommand(cmd)) {
+        this.message = '共享目录不可用，无法删除';
+        this.toast(this.message);
+        return;
+      }
+      await new Promise<void>((resolve: () => void): void => {
+        setTimeout((): void => {
+          resolve();
+        }, 1200);
+      });
+      ImeTransfer.hydrateSettings();
+      this.refresh();
+      this.message = this.installed ? '已提交删除，打开一次输入法后生效' : '已删除模型';
+      this.toast(this.message);
+      this.onChanged();
       return;
     }
     const req: AssetRequest = { op: 'remove', kind: 'asr', data_dir: this.dataDir, tier: this.tier };
@@ -305,7 +491,7 @@ export struct AsrModelCard {
     if (ImePrefs.voiceLocalTier() === this.tier) {
       ImePrefs.setVoiceLocalReady(false);
     }
-    LocalVoiceStateFile.write(this.dataDir, {
+    LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
       enabled: ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady(),
       tier: ImePrefs.voiceLocalTier(),
       dir: ImePrefs.voiceLocalDir()
@@ -348,6 +534,12 @@ export struct AsrModelCard {
           .fontSize(12)
           .fontColor($r('app.color.set_faint'))
           .width('100%')
+        if (!this.inExtension) {
+          Text('主应用下载后交给输入法扩展安装；扩展没运行时打开一次键盘后自动完成')
+            .fontSize(12)
+            .fontColor($r('app.color.set_faint'))
+            .width('100%')
+        }
       }
 
       if (this.busy) {
@@ -374,11 +566,11 @@ export struct AsrModelCard {
                   this.enable();
                 })
             }
-            Text('删除').fontSize(14).fontColor($r('app.color.set_fresh'))
+            Text('删除').fontSize(14).fontColor($r('app.color.set_danger'))
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .backgroundColor($r('app.color.set_fresh_soft')).borderRadius(8)
               .onClick((): void => {
-                this.remove();
+                this.confirmRemove();
               })
           } else if (this.otherInstalled) {
             Text('先删除已装的模型').fontSize(13).fontColor($r('app.color.set_sub'))
@@ -387,7 +579,7 @@ export struct AsrModelCard {
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .backgroundColor($r('app.color.set_brand_soft')).borderRadius(8)
               .onClick((): void => {
-                this.start();
+                this.confirmStart();
               })
           }
         }

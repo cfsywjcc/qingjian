@@ -28,8 +28,29 @@ export struct AppearanceSettingsPage {
   @State candidateScale: number = 1;
   /** 跟随系统深浅色：主题格子画对应的那套配色 */
   @State dark: boolean = false;
+  /** Palette 刷新的系统深浅色：系统切换时跟着重画主题缩略图 */
+  @StorageProp(ImeState.PAL_DARK) @Watch('onPalDark') palDark: boolean = false;
   /** 每个主题的当前外观配色（id → palette），画格子用 */
   private palettes: Record<string, NativePalette> = {};
+
+  onPalDark(): void {
+    if (this.dark === this.palDark) {
+      return;
+    }
+    this.dark = this.palDark;
+    this.loadPalettes();
+  }
+
+  private loadPalettes(): void {
+    this.palettes = {};
+    for (let i = 0; i < this.themes.length; i++) {
+      const entry = this.themes[i];
+      const palette = ImeEngine.keyboardPaletteRaw(entry.id, this.dark);
+      if (palette !== null) {
+        this.palettes[entry.id] = palette;
+      }
+    }
+  }
 
   aboutToAppear(): void {
     this.theme = ImePrefs.theme();
@@ -39,21 +60,18 @@ export struct AppearanceSettingsPage {
       this.dark = ctx.resourceManager.getConfigurationSync().colorMode
         === resourceManager.ColorMode.DARK;
     } catch (err) {
-      this.dark = AppStorage.get<boolean>(ImeState.PAL_DARK) ?? false;
+      this.dark = this.palDark;
     }
     const raw = ImeEngine.themes();
     if (raw !== null && Array.isArray(raw)) {
       for (const entry of raw as ThemeEntry[]) {
         this.themes.push(entry);
-        const palette = ImeEngine.keyboardPaletteRaw(entry.id, this.dark);
-        if (palette !== null) {
-          this.palettes[entry.id] = palette;
-        }
       }
     }
     if (this.themes.length === 0) {
       this.themes = [{ id: 'qingjian', name: '青简绿' }];
     }
+    this.loadPalettes();
   }
 
   private palOf(id: string): NativePalette {

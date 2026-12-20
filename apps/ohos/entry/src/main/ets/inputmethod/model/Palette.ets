@@ -44,6 +44,8 @@ export class Palette {
     if (palette === undefined) {
       const json = Native.keyboardPalette(theme, isDark);
       if (json === null) {
+        // 内核还没起来 / 主题读不到：按系统深浅色先给兜底配色，避免深色模式下闪浅色键盘
+        Palette.applyFallback(isDark);
         return;
       }
       palette = json;
@@ -64,6 +66,38 @@ export class Palette {
     AppStorage.setOrCreate(ImeState.PAL_CLOUD, Palette.hex(palette.cloud));
     AppStorage.setOrCreate(ImeState.PAL_KEY_RADIUS, palette.key_radius ?? 0);
     AppStorage.setOrCreate(ImeState.PAL_RADIUS, palette.radius ?? 0);
+  }
+
+  /** 内核还没给配色时的兜底（值与 resources 的 ime_* 浅/深色一致） */
+  private static applyFallback(dark: boolean): void {
+    AppStorage.setOrCreate(ImeState.PAL_DARK, dark);
+    if (dark) {
+      AppStorage.setOrCreate(ImeState.PAL_BOARD, '#151715');
+      AppStorage.setOrCreate(ImeState.PAL_KEY, '#232523');
+      AppStorage.setOrCreate(ImeState.PAL_KEY_FN, '#303330');
+      AppStorage.setOrCreate(ImeState.PAL_PRESSED, '#3A3D3A');
+      AppStorage.setOrCreate(ImeState.PAL_BRAND, '#3F7A3F');
+      AppStorage.setOrCreate(ImeState.PAL_ON_BRAND, '#DEE8DE');
+      AppStorage.setOrCreate(ImeState.PAL_SHADOW, '#0B0D0B');
+      AppStorage.setOrCreate(ImeState.PAL_TEXT, '#F0F2EF');
+      AppStorage.setOrCreate(ImeState.PAL_GLOSS, '#A5A8A2');
+      AppStorage.setOrCreate(ImeState.PAL_FAINT, '#38383A');
+      AppStorage.setOrCreate(ImeState.PAL_FRESH, '#FF9F5A');
+      AppStorage.setOrCreate(ImeState.PAL_CLOUD, '#00D2E0');
+      return;
+    }
+    AppStorage.setOrCreate(ImeState.PAL_BOARD, '#E7EBE3');
+    AppStorage.setOrCreate(ImeState.PAL_KEY, '#FFFFFF');
+    AppStorage.setOrCreate(ImeState.PAL_KEY_FN, '#D3D7CC');
+    AppStorage.setOrCreate(ImeState.PAL_PRESSED, '#D3D7CC');
+    AppStorage.setOrCreate(ImeState.PAL_BRAND, '#6E9237');
+    AppStorage.setOrCreate(ImeState.PAL_ON_BRAND, '#1F221A');
+    AppStorage.setOrCreate(ImeState.PAL_SHADOW, '#BDC1BA');
+    AppStorage.setOrCreate(ImeState.PAL_TEXT, '#272727');
+    AppStorage.setOrCreate(ImeState.PAL_GLOSS, '#595959');
+    AppStorage.setOrCreate(ImeState.PAL_FAINT, '#D8D8DC');
+    AppStorage.setOrCreate(ImeState.PAL_FRESH, '#C2410C');
+    AppStorage.setOrCreate(ImeState.PAL_CLOUD, '#3B82F6');
   }
 
   /** 系统外观：读配置的 colorMode；读不到按浅色 */

@@ -66,9 +66,9 @@ lm 缺失降级词频整句、asr 未接。下载地址与哈希全部 2026-12-1
 - 480ms 直链（主源）：<https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2>
   - 字节 `133,895,136`，SHA-256 `fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74`
 - 480ms 备源（ModelScope，国内更快）：<https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2>
-  - 160ms 无镜像，只能回主源。
+  - 160ms 无镜像（2026-12-20 查过 ModelScope、HuggingFace、Gitee），只能回主源 GitHub。
 - 许可 Apache-2.0。下载/安装/断点重试流程见 `docs/design/harmony-local-asr.md`「下载与安装流程」。
-- **当前 HAP 里并没有语音模型**：它是设计中的按需下载项，本来就不占包体积；列在此仅为对齐下载源。
+- **当前 HAP 里并没有语音模型**：2026-12-20 起移除了测试期的随包拷贝（`BundledAsr` 与 `scripts/stage-asr-model.py`），恢复为纯按需在线下载，不占包体积。
 
 ## 六、手写模型 ochwpro（3.3 MB）— 随包，不下载
 

@@ -6,6 +6,7 @@
  */
 import { AppearanceSettingsPage } from './AppearanceSettings';
 import { AssetDownloadSettingsPage } from './AssetDownloadSettings';
+import { ClipboardSettingsPage } from './ClipboardSettings';
 import { AboutSettingsPage, DataSettingsPage, StatsSettingsPage } from './DataPages';
 import { DictSettingsPage } from './DictSettings';
 import { CloudPage, VoicePage } from './NetworkSettings';
@@ -14,8 +15,11 @@ import { InputSettingsPage } from './InputSettings';
 import { KeyboardSettingsPage } from './KeyboardSettings';
 import { LicensesPage } from './LicensesPage';
 import { SetGroupTitle, SetHeader } from './SettingsUI';
+import { ImeEngine } from '../inputmethod/model/ImeEngine';
+import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeState } from '../inputmethod/model/ImeState';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 
 /** 页 id → 标题 */
 const TITLES: string[][] = [
@@ -24,6 +28,7 @@ const TITLES: string[][] = [
   ['keyboard', '键盘'],
   ['appearance', '外观'],
   ['dict', '词库'],
+  ['clipboard', '剪贴板'],
   ['cloud', '云端大模型'],
   ['voice', '语音识别'],
   ['assets', '资源下载'],
@@ -38,6 +43,7 @@ const QUICK_TOGGLES: string[][] = [
   [ImeState.KEY_SOUND, '按键震动', ''],
   [ImeState.KEY_CLICK_SOUND, '按键声音', ''],
   [ImeState.KEY_POPUP, '按键气泡', '按下字母时在上面放大显示'],
+  ['physKeys', '监听物理键盘', '接蓝牙 / USB 键盘时由青简接管字母、数字与标点；关掉后按键直接交给应用'],
   [ImeState.FULL_FIT, '开源鸿蒙适配', '开源鸿蒙没有系统底栏时自画一条：左切换输入法，右手写'],
   [ImeState.KEEP_CHINESE, '换语言时保留中文', '开着时总在中文和选的语言之间切']
 ];
@@ -59,6 +65,15 @@ export struct SettingsNav {
   @StorageLink(ImeState.KEY_POPUP) keyPopup: boolean = true;
   @StorageLink(ImeState.FULL_FIT) fullFit: boolean = true;
   @StorageLink(ImeState.KEEP_CHINESE) keepChinese: boolean = true;
+  @State physKeys: boolean = false;
+
+  aboutToAppear(): void {
+    // 主应用打开二级页前先把扩展写来的设置快照同步到本端（共享目录只做文件中转）
+    if (!ImeEngine.extension) {
+      ImeTransfer.hydrateSettings();
+    }
+    this.physKeys = ImePrefs.physKeys();
+  }
 
   /** 页 id → 标题 */
   private title(page: string): string {
@@ -66,9 +81,14 @@ export struct SettingsNav {
     return hit === undefined ? '设置' : hit[1];
   }
 
-  /** 面板里的一级入口（扩展里不列词库页？词库页本身会隐藏导入，列表保留查看） */
+  /** 面板里的一级入口：输入统计 / 云端大模型 / 语音识别 / 数据只在主应用里，扩展里不列 */
   private rootPages(): string[] {
-    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'stats', 'cloud', 'voice', 'assets', 'data', 'about'];
+    if (!this.allowImport) {
+      return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard',
+        'assets', 'about'];
+    }
+    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard', 'stats',
+      'cloud', 'voice', 'assets', 'data', 'about'];
   }
 
   /** 快捷开关的当前值 */
@@ -81,6 +101,9 @@ export struct SettingsNav {
     }
     if (key === ImeState.KEY_POPUP) {
       return this.keyPopup;
+    }
+    if (key === 'physKeys') {
+      return this.physKeys;
     }
     if (key === ImeState.FULL_FIT) {
       return this.fullFit;
@@ -113,7 +136,12 @@ export struct SettingsNav {
             .switchPointColor(Color.White)
             .onChange((isOn: boolean): void => {
               if (this.toggleValue(item[0]) !== isOn) {
-                ImeSession.toggleBool(item[0]);
+                if (item[0] === 'physKeys') {
+                  this.physKeys = isOn;
+                  ImeSession.setPhysicalKeys(isOn);
+                } else {
+                  ImeSession.toggleBool(item[0]);
+                }
               }
             })
         }
@@ -198,6 +226,8 @@ export struct SettingsNav {
       AppearanceSettingsPage()
     } else if (this.topPage() === 'dict') {
       DictSettingsPage({ allowImport: this.allowImport })
+    } else if (this.topPage() === 'clipboard') {
+      ClipboardSettingsPage()
     } else if (this.topPage() === 'cloud') {
       CloudPage()
     } else if (this.topPage() === 'voice') {

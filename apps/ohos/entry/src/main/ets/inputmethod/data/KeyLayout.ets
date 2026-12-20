@@ -202,13 +202,15 @@ export function fireKey(k: KeyDef): void {
 const ROW1_NUMS: string[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
 const ROW1: string[] = ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'];
 const ROW2: string[] = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
-const ROW2_HINTS: string[] = ['~', '!', '@', '#', '%', '“', '”', '*', '?'];
+const ROW2_HINTS_ZH: string[] = ['~', '!', '@', '#', '%', '“', '”', '*', '?'];
+const ROW2_HINTS_EN: string[] = ['~', '!', '@', '#', '%', "'", '&', '*', '?'];
 const ROW3: string[] = ['z', 'x', 'c', 'v', 'b', 'n', 'm'];
 const ROW3_HINTS: string[] = ['(', ')', '-', '_', ':', ';', '/'];
 
-/** 26 键四行键位（宽与角标按原型 k01） */
-export function qwertyRows(): KeyDef[][] {
+/** 26 键四行键位（宽与角标按原型 k01）；英文态用半角逗号句点与英文角标（对齐安卓 KeyboardLayout.qwerty） */
+export function qwertyRows(chinese: boolean = true): KeyDef[][] {
   const rows: KeyDef[][] = [];
+  const row2Hints = chinese ? ROW2_HINTS_ZH : ROW2_HINTS_EN;
 
   const row1: KeyDef[] = [];
   for (let i = 0; i < ROW1.length; i++) {
@@ -226,10 +228,10 @@ export function qwertyRows(): KeyDef[][] {
   const row2: KeyDef[] = [];
   for (let i = 0; i < ROW2.length; i++) {
     const k = KeyDef.flex(KeyAct.CHAR, ROW2[i], ROW2[i], KeyStyle.NORMAL, 1);
-    k.hint = ROW2_HINTS[i];
+    k.hint = row2Hints[i];
     k.letter = true;
     k.upper = true;
-    k.choices = [ROW2[i].toUpperCase(), ROW2_HINTS[i], ROW2[i]];
+    k.choices = [ROW2[i].toUpperCase(), row2Hints[i], ROW2[i]];
     k.initialChoice = 1;
     row2.push(k);
   }
@@ -259,20 +261,21 @@ export function qwertyRows(): KeyDef[][] {
   const chineseKey = KeyDef.fixed(KeyAct.CHINESE, '', '', KeyStyle.FN, 42);
   const enterKey = KeyDef.fixed(KeyAct.ENTER, '', '', KeyStyle.ENTER, 56);
   enterKey.icon = $r('sys.symbol.return_down_left');
-  rows.push(mainBottomRow());
+  rows.push(mainBottomRow(chinese));
   return rows;
 }
 
-/** 26 键与注音共用的底行：符 / 123 / ，空格 。/ 中 / ⏎ */
-function mainBottomRow(): KeyDef[] {
-  const symbolKey = KeyDef.fixed(KeyAct.SYMBOL, '', '符', KeyStyle.FN, 32, 0.8);
+/** 26 键与注音共用的底行：符 / 123 / ，空格 。/ 中 / ⏎；英文态为 !?# / 123 / , 空格 . / 中 / ⏎ */
+function mainBottomRow(chinese: boolean = true): KeyDef[] {
+  const symbolKey = KeyDef.fixed(KeyAct.SYMBOL, '', chinese ? '符' : '!?#', KeyStyle.FN, 32, 0.8);
   const numberKey = KeyDef.fixed(KeyAct.NUMBER, '', '123', KeyStyle.FN, 44, 0.78);
   const spaceKey = KeyDef.flex(KeyAct.SPACE, '', '青简', KeyStyle.NORMAL, 1, 0.82);
   const chineseKey = KeyDef.fixed(KeyAct.CHINESE, '', '', KeyStyle.FN, 42);
   const enterKey = KeyDef.fixed(KeyAct.ENTER, '', '', KeyStyle.ENTER, 56);
   enterKey.icon = $r('sys.symbol.return_down_left');
-  return [symbolKey, numberKey, punctKey('，', 30), spaceKey, punctKey('。', 26),
-    chineseKey, enterKey];
+  const comma = chinese ? punctKey('，', 30) : KeyDef.fixed(KeyAct.PUNCT, ',', ',', KeyStyle.NORMAL, 30);
+  const period = chinese ? punctKey('。', 26) : KeyDef.fixed(KeyAct.PUNCT, '.', '.', KeyStyle.NORMAL, 26);
+  return [symbolKey, numberKey, comma, spaceKey, period, chineseKey, enterKey];
 }
 
 /** 中文标点键的全角样子与对应的半角字符（对齐安卓 KeyboardLayout.PUNCTUATION） */
@@ -536,7 +539,7 @@ export function boardRows(kind: string, chinese: boolean): KeyDef[][] {
   if (kind === 'symbolPad') {
     return symbolPadRows(chinese);
   }
-  return qwertyRows();
+  return qwertyRows(chinese);
 }
 
 /** 一种键盘形态各行两端的行缩进（26 键第二行 16，其余 5；注音与符号键盘 0） */

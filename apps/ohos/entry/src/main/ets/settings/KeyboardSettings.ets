@@ -5,6 +5,7 @@
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeState } from '../inputmethod/model/ImeState';
+import { DeviceKind } from '../inputmethod/model/DeviceKind';
 import { SetFoot, SetGroup, SetGroupTitle, SetSegment, SetSwitchRow } from './SettingsUI';
 
 const HEIGHTS: number[] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3];
@@ -33,7 +34,7 @@ export struct KeyboardSettingsPage {
       }
     }
     this.heightIndex = best;
-    this.fullFit = ImePrefs.getBoolPub(ImeState.FULL_FIT, true);
+    this.fullFit = ImePrefs.getBoolPub(ImeState.FULL_FIT, !DeviceKind.isHuawei());
     this.leftHand = ImePrefs.getBoolPub(ImeState.LEFT_HAND, false);
     this.statusBar = ImePrefs.getBoolPub(ImeState.STATUS_BAR, true);
     this.vibrate = ImePrefs.getNumberPub('keyVibrateLevel', 2);

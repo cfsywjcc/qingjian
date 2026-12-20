@@ -17,7 +17,6 @@ import { ImeShare } from './model/ImeShare';
 import { Native } from './model/Native';
 import { Palette } from './model/Palette';
 import { KeyFeedback } from './model/KeyFeedback';
-import { BundledAsr } from '../settings/BundledAsr';
 
 const DOMAIN = 0x0000;
 const TAG = 'QingjianIme';
@@ -28,13 +27,6 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
     ImeSession.init();
     // 设置落盘（dataGroupIds 批下来时与主应用走共享沙箱）
     ImePrefs.init(this.context);
-    // 测试期随包自带的本地语音模型：扩展自己的沙箱里没有就拷一份（rawfile 两个进程都能读），
-    // 拷完写本进程 prefs 并重新同步引擎，本地识别即可用（主应用与扩展沙箱各自独立，模型各带一份）。
-    void BundledAsr.ensure(this.context).then((ok: boolean): void => {
-      if (ok) {
-        ImeSession.syncEngine();
-      }
-    });
     // 按键音与振动：音效池只读包内 rawfile，基础体验模式下调用会失败并静默降级
     KeyFeedback.init(this.context);
     PanelController.onCreate(this.context);

@@ -73,7 +73,7 @@ export struct PiecesPanel {
           })
         Text('完成')
           .fontSize(16)
-          .fontColor(Color.White)
+          .fontColor(this.palOnBrand)
           .textAlign(TextAlign.Center)
           .layoutWeight(1)
           .height(44)

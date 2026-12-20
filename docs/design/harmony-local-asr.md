@@ -23,7 +23,7 @@
 
 ### 文件来源与校验
 
-主源 GitHub Release，备源 ModelScope（国内可能更快）。两处是同一个文件，SHA-256 一致。
+480ms 主源 GitHub Release，备源 ModelScope（国内更快）；两处是同一个文件，SHA-256 一致。160ms 目前只有 GitHub Release 一个源（2026-12-20 查过 ModelScope、HuggingFace、Gitee，均无镜像）。
 
 - Release 页：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - ModelScope：<https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8>

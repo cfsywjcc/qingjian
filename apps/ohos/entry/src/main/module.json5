@@ -83,7 +83,7 @@
         // 共享沙箱（与主应用互传词库与设置）；data-group-id 要在 AGC「输入法应用内数据共享」申请，
         // 没批下来时 getPreferencesSync / getGroupDir 会失败，代码里都退回本沙箱
         "dataGroupIds": [
-          "qingjian_shared"
+          "qingjian"
         ],
         "metadata": [
           {

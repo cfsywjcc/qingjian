@@ -66,7 +66,7 @@ export struct SetRow {
     Row() {
       Text(this.title)
         .fontSize(16)
-        .fontColor(this.danger ? $r('app.color.set_fresh') : $r('app.color.set_text'))
+        .fontColor(this.danger ? $r('app.color.set_danger') : $r('app.color.set_text'))
       Blank()
       if (this.value.length > 0) {
         Text(this.value)

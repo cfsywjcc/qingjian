@@ -5,18 +5,40 @@
  * 二级页（A3–A10 与联网服务）经 SettingsNav 承载，与键盘面板里的设置同一套组件。
  * 试打框可直接验证输入法。
  */
-import { abilityAccessCtrl, Context } from '@kit.AbilityKit';
-import { bundleManager } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Context, Want } from '@kit.AbilityKit';
+import { inputMethod, InputMethodListDialog } from '@kit.IMEKit';
 import { ImeSession } from '../inputmethod/model/ImeSession';
-import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
-import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { ImeState } from '../inputmethod/model/ImeState';
 import { jNum } from '../inputmethod/model/Json';
-import { VocabularyRequestJson } from '../inputmethod/model/SettingsJson';
 import { SettingsNav } from '../settings/SettingsNav';
 import { VocabView } from '../settings/VocabView';
 import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
+
+/** 学习语言选项（与 Core 的 learning_languages 一致） */
+const LEARNING_LANGUAGES: string[][] = [
+  ['en', '英语'],
+  ['ja', '日语'],
+  ['es', '西班牙语'],
+  ['vi', '越南语'],
+  ['de', '德语'],
+  ['off', '不显示']
+];
+
+/** 生词本词条（Rust store::vocabulary 的 VocabularyWord） */
+interface RawVocabWord {
+  word: string;
+  source: string;
+  example: string;
+  seen: number;
+  committed: number;
+  used: number;
+  last: string;
+  known: boolean;
+  fresh: boolean;
+  level: string;
+}
 
 /** StatsSummary（today/recent/total 各 {hanzi, english}） */
 interface StatsCount {
@@ -74,9 +96,24 @@ struct SettingsHome {
   @State themeName: string = '青简绿';
   @State dictCount: string = '';
   @State langName: string = '英语';
+  @State langCode: string = 'en';
   @State cloudState: string = '未配置';
   @State voiceState: string = '未配置';
+  @State clipboardState: string = '最多 1000 条';
   @State version: string = '1.0.0';
+  /** 当前输入法状态（系统 inputMethod 查询结果） */
+  @State imeCurrent: boolean = false;
+  @State imeEnabled: boolean = false;
+  @State imeStatusTitle: string = '正在检查输入法状态…';
+  @State imeStatusNote: string = '';
+  @State imeAction: string = '去设置';
+  /** 学习语言单选弹层 */
+  @State showLangPicker: boolean = false;
+
+  private imePicker: CustomDialogController = new CustomDialogController({
+    builder: InputMethodListDialog(),
+    autoCancel: true
+  });
 
   aboutToAppear(): void {
     // 设置页与输入法面板共用一份键位状态
@@ -86,10 +123,13 @@ struct SettingsHome {
     const ctx = this.getUIContext().getHostContext() as Context;
     ImePrefs.init(ctx);
     this.requestMicPermission(ctx);
-    // store 出口按目录读：共享沙箱批下来时，学习数据与输入法扩展共用同一份
-    const group = ImeShare.groupDir(ctx);
-    const userDir = group !== '' ? `${group}/user` : `${ctx.filesDir}/user`;
-    ImeEngine.setDirs(userDir, userDir);
+    // 共享目录只做文件中转：先读扩展写来的状态快照（设置/统计/生词本/词库）
+    ImeTransfer.hydrateSettings();
+    this.refresh();
+  }
+
+  onPageShow(): void {
+    // 从系统设置 / 二级页回来时刷新输入法状态与数据
     this.refresh();
   }
 
@@ -111,37 +151,50 @@ struct SettingsHome {
     }
   }
 
-  /** 首页与主页各行的数字（进页面时读一次） */
+  /** 学习语言代码 → 界面名 */
+  private langLabel(code: string): string {
+    const hit = LEARNING_LANGUAGES.find((item: string[]): boolean => item[0] === code);
+    return hit === undefined ? code : hit[1];
+  }
+
+  /** 首页与主页各行的数字（进页面时读一次；数据来自扩展写出的状态快照） */
   private refresh(): void {
-    const stats = ImeEngine.usageStats();
-    if (stats !== null) {
-      const s = stats as StatsSummary;
-      // 字段缺失按 0（内核没装好或数据目录读不到时不该炸首页）
-      this.todayHanzi = s.today?.hanzi ?? 0;
-      this.todayEnglish = s.today?.english ?? 0;
-      this.recentHanzi = s.recent?.hanzi ?? 0;
-    }
-    const language = ImePrefs.learningLanguage();
-    const detail = ImeEngine.statsDetail(language);
-    if (detail !== null) {
-      const d = detail as Record<string, object>;
-      const periods = d['periods'];
-      if (Array.isArray(periods) && periods.length > 0) {
-        const seg = periods[0] as Record<string, object>;
-        const rate = jNum(seg['first_rate'], 0);
-        this.firstRate = `${Math.round(rate * 100)}%`;
-        const len = jNum(seg['avg_code_len'], 0);
-        this.perKey = len > 0 ? len.toFixed(1) : '—';
+    ImeTransfer.hydrateSettings();
+    const state = ImeTransfer.readState();
+    if (state !== null) {
+      if (state.stats !== undefined) {
+        const s = state.stats as StatsSummary;
+        this.todayHanzi = s.today?.hanzi ?? 0;
+        this.todayEnglish = s.today?.english ?? 0;
+        this.recentHanzi = s.recent?.hanzi ?? 0;
       }
-    }
-    // 最近见过的生词（最多 3 个）
-    const vocabReq: VocabularyRequestJson = { language: language, search: '', filter: 2 };
-    const raw = ImeEngine.vocabulary(vocabReq);
-    if (raw !== null) {
-      const page = raw as Record<string, object>;
-      const words = page['words'];
-      if (Array.isArray(words)) {
-        this.vocab = (words as VocabWord[]).slice(0, 3);
+      if (state.statsDetail !== undefined) {
+        const d = state.statsDetail as Record<string, object>;
+        const rate = jNum(d['first_choice_rate'], -1);
+        this.firstRate = rate >= 0 ? `${Math.round(rate * 100)}%` : '—';
+        const keys = jNum(d['keys_per_hanzi'], -1);
+        this.perKey = keys >= 0 ? keys.toFixed(1) : '—';
+      }
+      if (state.vocab !== undefined) {
+        const page = state.vocab as Record<string, object>;
+        const words = page['words'];
+        if (Array.isArray(words)) {
+          const list: VocabWord[] = [];
+          for (const raw of words as RawVocabWord[]) {
+            list.push({ text: raw.word, gloss: raw.source, count: raw.seen, level: raw.level, fresh: raw.fresh });
+            if (list.length >= 3) {
+              break;
+            }
+          }
+          this.vocab = list;
+        }
+      }
+      if (state.dicts !== undefined) {
+        const dicts = state.dicts as Record<string, object>;
+        const imported = dicts['imported'];
+        if (Array.isArray(imported)) {
+          this.dictCount = imported.length > 0 ? `${imported.length} 本` : '';
+        }
       }
     }
     // 各行的值
@@ -151,13 +204,17 @@ struct SettingsHome {
         : scheme === 'japanese' ? '日语罗马音' : '拼音 26 键';
     this.kbHeight = `${Math.round(ImePrefs.keyboardScale() * 100)}%`;
     this.themeName = ImePrefs.theme() === 'qingjian' ? '青简绿' : ImePrefs.theme();
-    this.langName = ImePrefs.learningLanguage() === 'off' ? '关闭'
-      : ImePrefs.learningLanguage() === 'ja' ? '日语' : ImePrefs.learningLanguage() === 'en' ? '英语'
-        : ImePrefs.learningLanguage();
+    this.langCode = ImePrefs.learningLanguage();
+    this.langName = this.langLabel(this.langCode);
     this.cloudState = ImePrefs.cloudBaseUrl().length > 0
       ? (ImePrefs.cloudPredict() ? '云联想开' : '只翻译') : '未配置';
     this.voiceState = ImePrefs.voiceProvider() === 'volcengine' ? '火山引擎'
       : ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
+    let clip = `最多 ${ImePrefs.clipboardLimit()} 条`;
+    if (state !== null && state.clipboardCount !== undefined) {
+      clip += ` · 已存 ${state.clipboardCount} 条`;
+    }
+    this.clipboardState = clip;
     try {
       const info = bundleManager.getBundleInfoForSelfSync(
         bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
@@ -165,6 +222,92 @@ struct SettingsHome {
     } catch (err) {
       // 保持缺省
     }
+    this.refreshImeState();
+  }
+
+  /** 当前输入法是不是青简、有没有启用（系统 inputMethod 查询；取不到按未启用） */
+  private refreshImeState(): void {
+    let bundleName = '';
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      bundleName = info.name;
+    } catch (err) {
+      // 取不到包名时按 id 里含 qingjian 判断
+    }
+    let current = false;
+    try {
+      const prop = inputMethod.getCurrentInputMethod();
+      current = this.isQingjianIme(prop.id, prop.name, bundleName);
+    } catch (err) {
+      current = false;
+    }
+    let enabled = false;
+    try {
+      const list = inputMethod.getSetting().getInputMethodsSync(true);
+      for (const prop of list) {
+        if (this.isQingjianIme(prop.id, prop.name, bundleName)) {
+          enabled = true;
+          break;
+        }
+      }
+    } catch (err) {
+      enabled = current;
+    }
+    this.imeCurrent = current;
+    this.imeEnabled = enabled || current;
+    if (current) {
+      this.imeStatusTitle = '青简是当前输入法';
+      this.imeStatusNote = `${this.schemeName} · ${this.themeName}`;
+      this.imeAction = '切换';
+    } else if (this.imeEnabled) {
+      this.imeStatusTitle = '青简已启用，还不是当前输入法';
+      this.imeStatusNote = '点右边切换输入法';
+      this.imeAction = '去切换';
+    } else {
+      this.imeStatusTitle = '还没有启用青简';
+      this.imeStatusNote = '去系统设置里启用并选择青简';
+      this.imeAction = '去设置';
+    }
+  }
+
+  private isQingjianIme(id: string, name: string, bundleName: string): boolean {
+    if (bundleName.length > 0 && (id === bundleName || name === bundleName
+      || id.indexOf(bundleName) >= 0 || name.indexOf(bundleName) >= 0)) {
+      return true;
+    }
+    return id.indexOf('qingjian') >= 0 || name.indexOf('qingjian') >= 0;
+  }
+
+  /** 状态卡按钮：已启用就弹输入法列表切换，未启用就去系统输入法设置 */
+  private onStatusAction(): void {
+    if (this.imeEnabled) {
+      this.imePicker.open();
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const element = inputMethod.getSystemInputMethodConfigAbility();
+      const want: Want = {
+        bundleName: element.bundleName,
+        abilityName: element.abilityName,
+        moduleName: element.moduleName
+      };
+      ctx.startAbility(want).catch((): void => {
+        this.imePicker.open();
+      });
+    } catch (err) {
+      this.imePicker.open();
+    }
+  }
+
+  /** 学习语言单选：写 prefs（共享目录中转会把快照交给扩展） */
+  private pickLanguage(code: string): void {
+    this.langCode = code;
+    this.langName = this.langLabel(code);
+    this.showLangPicker = false;
+    ImePrefs.setLearningLanguage(code);
+    this.refresh();
   }
 
   // ---------- 首页 ----------
@@ -379,18 +522,83 @@ struct SettingsHome {
       color: $r('app.color.set_line')
     })
     .onClick((): void => {
-      this.openSub(row.page);
+      if (row.page === 'lang') {
+        this.showLangPicker = true;
+      } else {
+        this.openSub(row.page);
+      }
     })
   }
 
-  /** 推开一个二级页（「学习语言」并进输入页）；栈随二级页重置，系统返回键弹同一份 */
+  /** 推开一个二级页（学习语言在主页面弹单选，不进二级页）；栈随二级页重置，系统返回键弹同一份 */
   private openSub(page: string): void {
-    this.subPage = page === 'lang' ? 'input' : page;
-    this.navStack = [this.subPage];
+    this.subPage = page;
+    this.navStack = [page];
+  }
+
+  /** 学习语言单选弹层（布局参考安卓 SettingsPage 的单选对话框） */
+  @Builder
+  langPickerOverlay() {
+    Column() {
+      Column() {
+        Text('学习语言')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.set_text'))
+          .width('100%')
+          .padding({ left: 4, bottom: 8 })
+        ForEach(LEARNING_LANGUAGES, (item: string[], index: number) => {
+          Row() {
+            Text(item[1])
+              .fontSize(16)
+              .fontColor($r('app.color.set_text'))
+            Blank()
+            if (this.langCode === item[0]) {
+              Text('✓')
+                .fontSize(16)
+                .fontColor($r('app.color.set_brand'))
+            }
+          }
+          .width('100%')
+          .height(48)
+          .padding({ left: 4, right: 4 })
+          .border({
+            width: { bottom: index === LEARNING_LANGUAGES.length - 1 ? 0 : 0.5 },
+            color: $r('app.color.set_line')
+          })
+          .onClick((): void => {
+            this.pickLanguage(item[0]);
+          })
+        }, (item: string[]) => `lang_${item[0]}`)
+        Text('取消')
+          .fontSize(16)
+          .fontColor($r('app.color.set_sub'))
+          .width('100%')
+          .height(46)
+          .textAlign(TextAlign.Center)
+          .margin({ top: 8 })
+          .onClick((): void => {
+            this.showLangPicker = false;
+          })
+      }
+      .width('84%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 8 })
+      .backgroundColor($r('app.color.set_card'))
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.set_overlay'))
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
   }
 
   /** 系统返回（手势 / 导航栏）：二级页先弹栈，弹完才让系统退出应用 */
   onBackPress(): boolean {
+    if (this.showLangPicker) {
+      this.showLangPicker = false;
+      return true;
+    }
     if (this.navStack.length > 1) {
       this.navStack.pop();
       return true;
@@ -446,8 +654,8 @@ struct SettingsHome {
         // 状态卡
         Row({ space: 14 }) {
           Row({ space: 2 }) {
-            Column().width(4).height(15).borderRadius(1).backgroundColor('#F2FFFFFF')
-            Column().width(4).height(15).borderRadius(1).backgroundColor('#F2FFFFFF')
+            Column().width(4).height(15).borderRadius(1).backgroundColor($r('app.color.set_on_brand'))
+            Column().width(4).height(15).borderRadius(1).backgroundColor($r('app.color.set_on_brand'))
           }
           .width(44)
           .height(44)
@@ -457,17 +665,28 @@ struct SettingsHome {
           .alignItems(VerticalAlign.Center)
 
           Column() {
-            Text('青简是当前输入法')
+            Text(this.imeStatusTitle)
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.set_text'))
-            Text(`${this.schemeName} · ${this.themeName}`)
+            Text(this.imeStatusNote)
               .fontSize(13)
               .fontColor($r('app.color.set_sub'))
               .margin({ top: 3 })
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+
+          Text(this.imeAction)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.set_brand'))
+            .backgroundColor($r('app.color.set_fill'))
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+            .borderRadius(16)
+            .onClick((): void => {
+              this.onStatusAction();
+            })
         }
         .width('100%')
         .padding(14)
@@ -477,10 +696,11 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '打字' })
         SetGroup() {
-          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 4)
-          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 4)
-          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 2, 4)
-          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 3, 4)
+          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 5)
+          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 5)
+          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 2, 5)
+          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 3, 5)
+          this.navRow(new SettingsRow('handwrite', '手写', ''), 4, 5)
         }
 
         SetGroupTitle({ label: '学语言' })
@@ -488,6 +708,11 @@ struct SettingsHome {
           this.navRow(new SettingsRow('lang', '学习语言', this.langName), 0, 1)
         }
         SetGroupTitle({ label: ' ' })
+
+        SetGroupTitle({ label: '剪贴板' })
+        SetGroup() {
+          this.navRow(new SettingsRow('clipboard', '剪贴板', this.clipboardState), 0, 1)
+        }
 
         SetGroupTitle({ label: '联网服务' })
         SetGroup() {
@@ -502,10 +727,10 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '其他' })
         SetGroup() {
-          // 「资源下载」暂时只在输入法面板的设置里出现：主应用与扩展的 dataDir 不是同一份，
-          // 在主应用里下了装到主应用沙箱，输入法读不到，等于白下。等两端共用目录后再放出来。
-          this.navRow(new SettingsRow('data', '数据', ''), 0, 2)
-          this.navRow(new SettingsRow('about', '关于', this.version), 1, 2)
+          // 主应用下载资源后经共享目录交给扩展安装（数据仍归扩展管理）
+          this.navRow(new SettingsRow('assets', '资源下载', ''), 0, 3)
+          this.navRow(new SettingsRow('data', '数据', ''), 1, 3)
+          this.navRow(new SettingsRow('about', '关于', this.version), 2, 3)
         }
 
         Column().height(20)
@@ -626,6 +851,10 @@ struct SettingsHome {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.set_bg'))
+      }
+
+      if (this.showLangPicker) {
+        this.langPickerOverlay()
       }
     }
     .width('100%')

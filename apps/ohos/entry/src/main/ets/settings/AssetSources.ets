@@ -31,6 +31,8 @@ export interface AssetSource {
 const LM_BASE = 'https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0';
 const LM_BASE_GH = 'https://github.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0';
 const ASR_BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
+/** 语音模型 480ms 的 ModelScope 镜像（国内可直连）；160ms 经查 ModelScope / HuggingFace / Gitee 均无镜像 */
+const ASR_MODELSCOPE_480 = 'https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master';
 
 /** 界面清单：顺序即显示顺序。手写两个文件分别下载，各占一行。 */
 export const ASSET_SOURCES: AssetSource[] = [
@@ -105,8 +107,6 @@ export function asrFileName(tier: string): string {
     : 'sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2';
 }
 
-const ASR_MODELSCOPE_480 = 'https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master';
-
 /** 语音模型主下载地址（480ms 走魔搭社区，国内可直连；160ms 只有 GitHub 源） */
 export function asrUrl(tier: string): string {
   return tier === '480ms'
@@ -114,7 +114,7 @@ export function asrUrl(tier: string): string {
     : `${ASR_BASE}/${asrFileName(tier)}`;
 }
 
-/** 语音模型下载源顺序：480ms 先魔搭社区（国内快）再 GitHub；160ms 只有 GitHub（上游没有魔搭镜像，容易连不上） */
+/** 语音模型下载源顺序：480ms 先魔搭社区（国内快）再 GitHub；160ms 只有 GitHub（无公开镜像，2026-12-20 查过） */
 export function asrUrls(tier: string): string[] {
   if (tier === '480ms') {
     return [asrUrl(tier), `${ASR_BASE}/${asrFileName(tier)}`];

@@ -9,14 +9,16 @@
  */
 import { Context } from '@kit.AbilityKit';
 
-/** 与 module.json5 的 dataGroupIds 一致 */
-const DATA_GROUP_ID = 'qingjian_shared';
+/** 与 module.json5 的 dataGroupIds、签名 profile 的 data-group-ids 一致 */
+const DATA_GROUP_ID = 'qingjian';
 
 export class ImeShare {
   private static dir: string = '';
+  private static workRoot: string = '';
 
   /** onCreate 里调一次（异步探测共享沙箱） */
   public static async init(context: Context): Promise<void> {
+    ImeShare.workRoot = context.filesDir;
     try {
       const dir = await context.getGroupDir(DATA_GROUP_ID);
       ImeShare.dir = dir === undefined || dir === null ? '' : dir;
@@ -28,6 +30,11 @@ export class ImeShare {
   /** 共享沙箱目录；没批下来（或还没探测）是 '' */
   public static groupDir(context?: Context): string {
     return ImeShare.dir;
+  }
+
+  /** 跨进程状态文件目录（只放配置/状态小文件，模型文件仍留在各自沙箱）：共享沙箱可用时用它，否则退回 fallback */
+  public static stateDir(fallback: string): string {
+    return ImeShare.dir !== '' ? `${ImeShare.dir}/state` : fallback;
   }
 
   /** 待导入词库的暂存目录（主应用写，扩展读） */
@@ -46,5 +53,46 @@ export class ImeShare {
   public static contactsPath(context?: Context): string {
     const dir = ImeShare.dir;
     return dir === '' ? '' : `${dir}/contacts.json`;
+  }
+
+  /** 主应用写给扩展的请求（设置补丁 + 命令队列） */
+  public static outboxPath(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/main-to-ime.json`;
+  }
+
+  /** 扩展写给主应用的状态快照与命令结果 */
+  public static inboxPath(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/ime-to-main.json`;
+  }
+
+  /** 导出文件中转目录：扩展写入，主应用复制到用户选的目录 */
+  public static exportDir(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/export`;
+  }
+
+  /** 备份包中转目录：扩展生成 zip，主应用复制到用户选的目录 */
+  public static backupDir(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/backup`;
+  }
+
+  /** 待恢复文件暂存目录：主应用写入，扩展读取并恢复 */
+  public static restoreDir(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/restore`;
+  }
+
+  /** 按需资源下载暂存目录：主应用下载后放这里，扩展消费 installAsset 命令校验并安装到扩展 dataDir */
+  public static assetDir(): string {
+    const dir = ImeShare.dir;
+    return dir === '' ? '' : `${dir}/assets`;
+  }
+
+  /** 本进程的 filesDir（扩展里当备份/恢复的临时工作目录） */
+  public static workDir(): string {
+    return ImeShare.workRoot;
   }
 }

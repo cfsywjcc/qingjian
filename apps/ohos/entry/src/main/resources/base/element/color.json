@@ -78,7 +78,7 @@
     },
     {
       "name": "set_bar",
-      "value": "#F9F9F9"
+      "value": "#F0F9F9F9"
     },
     {
       "name": "set_text",
@@ -101,8 +101,20 @@
       "value": "#1F7A4A"
     },
     {
+      "name": "set_on_brand",
+      "value": "#FFFFFF"
+    },
+    {
       "name": "set_brand_soft",
       "value": "#E3F1E8"
+    },
+    {
+      "name": "set_tile",
+      "value": "#1F7A4A"
+    },
+    {
+      "name": "set_tile_muted",
+      "value": "#8E8E93"
     },
     {
       "name": "set_fill",
@@ -119,6 +131,14 @@
     {
       "name": "set_fresh_soft",
       "value": "#FBEADE"
+    },
+    {
+      "name": "set_danger",
+      "value": "#D92D35"
+    },
+    {
+      "name": "set_overlay",
+      "value": "#66000000"
     }
   ]
 }

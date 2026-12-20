@@ -1,12 +1,13 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeState } from '../inputmethod/model/ImeState';
-import { BundledAsr } from '../settings/BundledAsr';
+import { Palette } from '../inputmethod/model/Palette';
 
 const DOMAIN = 0x0000;
 
@@ -18,13 +19,18 @@ export default class EntryAbility extends UIAbility {
       ImeSession.init();
     }
     ImePrefs.init(this.context);
-    // 测试期：随包自带的本地语音模型首次启动拷进沙箱并启用本地识别（确认后改回在线下载）
-    void BundledAsr.ensure(this.context);
-    // store 出口按目录读：共享沙箱批下来时，学习数据与输入法扩展共用同一份
+    // 主应用里也要按系统深浅色刷主题配色（外观页主题缩略图、面板预览页共用）
+    Palette.bind(this.context.resourceManager);
+    // 主应用写设置后把快照写进共享目录中转（共享目录只做文件中转，扩展负责应用）
+    ImePrefs.onPersist = (): void => {
+      ImeTransfer.publishSettings();
+    };
     void ImeShare.init(this.context).then((): void => {
       const group = ImeShare.groupDir();
       const userDir = group !== '' ? `${group}/user` : `${this.context.filesDir}/user`;
       ImeEngine.setDirs(userDir, userDir);
+      // 扩展写来的状态快照里有最新设置：进页面前先同步到本端
+      ImeTransfer.hydrateSettings();
     });
   }
 
@@ -64,5 +70,10 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
+  }
+
+  /** 系统深浅色切换：主应用里的主题缩略图 / 预览配色跟着刷 */
+  onConfigurationUpdate(newConfig: Configuration): void {
+    Palette.onConfigChange(newConfig.colorMode);
   }
 }
