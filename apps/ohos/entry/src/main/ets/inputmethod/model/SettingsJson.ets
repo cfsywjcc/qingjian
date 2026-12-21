@@ -66,15 +66,7 @@ export interface DictRequestJson {
   remove?: string;
 }
 
-/** 云端配置（CloudSettings，密钥是解出来的明文，只在这一瞬间的 JSON 里） */
-export interface CloudCfg {
-  base_url: string;
-  model: string;
-  api_key: string;
-  predict: boolean;
-}
-
-/** 语音识别配置（VoiceSettings）：provider 是 volcengine / local；本地模型用 local_tier */
+/** 语音识别配置（VoiceSettings）：鸿蒙版只用 local；api_key / resource_id 留空字段供内核结构兼容 */
 export interface VoiceCfg {
   provider: string;
   api_key: string;
@@ -82,12 +74,6 @@ export interface VoiceCfg {
   local_tier?: string;
   local_dir?: string;
   ort_lib?: string;
-}
-
-/** 通讯录条目（Contact：名字 + 电话邮箱明细；鸿蒙侧只给名字） */
-export interface ContactJson {
-  name: string;
-  details: string[];
 }
 
 /** 同步清单（共享沙箱里的 manifest.json） */
@@ -132,18 +118,11 @@ export interface TransferSettingsJson {
   physKeys?: boolean;
   clipboardLimit?: number;
   verboseLog?: boolean;
-  cloudBaseUrl?: string;
-  cloudModel?: string;
-  cloudPredict?: boolean;
-  glossFill?: boolean;
-  cloudWifiOnly?: boolean;
   voiceProvider?: string;
-  voiceResourceId?: string;
   voiceLocalTier?: string;
   voiceLocalReady?: boolean;
   voiceLocalDir?: string;
   tools?: string[];
-  contactsOn?: boolean;
 }
 
 /** 共享目录中转：主应用请求扩展执行的一条命令 */

@@ -175,8 +175,13 @@ struct AssetCard {
     return sawPending ? 'failed' : 'pending';
   }
 
-  /** 下载前确认，避免误触直接消耗流量 */
+  /** 下载前确认，避免误触直接消耗流量；主应用还要先确认共享沙箱可用 */
   private confirmStart(url: string): void {
+    if (!this.inExtension && !ImeShare.isUsable()) {
+      this.message = '共享沙箱不可用，主应用无法下载资源；请到输入法面板的「设置 → 资源下载」里下载';
+      this.toast(this.message);
+      return;
+    }
     const from = url.length > 0 ? url : this.url;
     if (from.length === 0) {
       this.start(url);
@@ -218,8 +223,8 @@ struct AssetCard {
         this.toast('拿不到应用目录');
         return;
       }
-    } else if (ImeShare.assetDir().length === 0) {
-      this.message = '共享目录不可用，请在输入法面板里下载';
+    } else if (!ImeShare.isUsable() || ImeShare.assetDir().length === 0) {
+      this.message = '共享沙箱不可用，主应用无法下载资源；请到输入法面板的「设置 → 资源下载」里下载';
       this.toast(this.message);
       return;
     }
@@ -312,7 +317,7 @@ struct AssetCard {
               LocalVoiceStateFile.write(ImeShare.stateDir(this.dataDir), {
                 enabled: true, tier: this.tier, dir: dir
               });
-              await ImeSession.applyCloudVoice();
+              await ImeSession.applyVoice();
             }
             this.toast(res.message);
             this.refresh();
@@ -447,6 +452,11 @@ struct AssetCard {
 
   /** 删除前确认，并提醒先到主应用备份到本地 */
   private confirmRemove(): void {
+    if (!this.inExtension && !ImeShare.isUsable()) {
+      this.message = '共享沙箱不可用，主应用无法删除资源；请到输入法面板的「设置 → 资源下载」里删除';
+      this.toast(this.message);
+      return;
+    }
     AlertDialog.show({
       title: '删除下载的资源',
       message: '删除后需要重新下载才能恢复。建议先到主应用「设置 → 数据」里备份到本地（完整备份或对应备份），再删除。确定要删除吗？',
@@ -466,6 +476,11 @@ struct AssetCard {
 
   private async remove(): Promise<void> {
     if (!this.inExtension) {
+      if (!ImeShare.isUsable()) {
+        this.message = '共享沙箱不可用，主应用无法删除资源；请到输入法面板的「设置 → 资源下载」里删除';
+        this.toast(this.message);
+        return;
+      }
       const cmd: TransferCommandJson = {
         id: Date.now(),
         op: 'removeAsset',
@@ -500,7 +515,7 @@ struct AssetCard {
         tier: ImePrefs.voiceLocalTier(),
         dir: ImePrefs.voiceLocalDir()
       });
-      await ImeSession.applyCloudVoice();
+      await ImeSession.applyVoice();
     }
     this.refresh();
   }

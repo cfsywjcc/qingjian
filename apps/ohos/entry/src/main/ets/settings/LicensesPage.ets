@@ -7,11 +7,12 @@ import { common } from '@kit.AbilityKit';
 import { SetFoot, SetGroup, SetGroupTitle } from './SettingsUI';
 
 /**
- * 上游主仓：[站点, 地址]。Gitee 是国内镜像，两个指向同一份上游源码。
+ * 上游主仓：[站点, 地址]。GitHub / GitLab / Gitee 指向同一份上游源码，Gitee 仅作备用镜像。
  * GPLv3 要求分发二进制时提供对应源码，所以两组都要列：上游 + 本构建实际分发仓。
  */
 const UPSTREAM_REPOS: string[][] = [
   ['GitHub', 'https://github.com/qingjian-team/qingjian'],
+  ['GitLab', 'https://gitlab.com/qingjian-team/qingjian'],
   ['Gitee', 'https://gitee.com/qingjian-team/qingjian'],
 ];
 
@@ -38,11 +39,11 @@ const LIBS: string[][] = [
   ['tiny-skia', 'BSD-3-Clause', '2D 栅格化（候选条、面板位图）'],
   ['taffy', 'MIT / Apache-2.0', 'flexbox / grid 布局（自绘界面）'],
   ['kurbo', 'MIT / Apache-2.0', '贝塞尔曲线与几何运算'],
-  ['tokio', 'MIT', '异步运行时（云联想、语音识别、剪贴板同步）'],
+  ['tokio', 'MIT', '异步运行时（语音识别等内核任务）'],
   ['reqwest / hyper', 'MIT / Apache-2.0', 'HTTP 客户端'],
   ['rustls / ring', 'Apache-2.0 / MIT / ISC / OpenSSL', 'TLS 加密连接'],
   ['webpki-roots', 'CDLA-Permissive-2.0', '内置的 Mozilla 根证书库'],
-  ['async-openai', 'Apache-2.0 / MIT', 'OpenAI 兼容接口客户端（云联想、释义兜底）'],
+  ['async-openai', 'Apache-2.0 / MIT', 'OpenAI 兼容接口客户端（内核依赖）'],
   ['RustCrypto（aes-gcm、chacha20poly1305、curve25519-dalek、hkdf、hmac、blake2）', 'MIT / Apache-2.0', '剪贴板同步的加密通道'],
   ['mdns-sd', 'MIT / Apache-2.0', '局域网设备发现（mDNS）'],
   ['uuid', 'Apache-2.0 / MIT', '设备与请求标识'],

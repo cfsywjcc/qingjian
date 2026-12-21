@@ -14,8 +14,6 @@ export class ImeEngine {
   /** 随包数据目录与学习数据目录（store 出口按目录读，不要句柄），start 时记下 */
   public static dataDir: string = '';
   public static userDir: string = '';
-  /** 「青简翻译」浮动条的独立句柄（用到才建，0 是没建） */
-  public static translationHandle: number = 0;
 
   /** 引擎是否已装配（onCreate 里建好） */
   public static ready(): boolean {
@@ -233,11 +231,6 @@ export class ImeEngine {
     return Native.decodeSwipe(ImeEngine.handle, input);
   }
 
-  /** 通讯录整份交进来（Contact 数组），返回收进来的名字数 */
-  public static setContacts(contacts: object, details: boolean): number {
-    return Native.setContacts(ImeEngine.handle, contacts, details);
-  }
-
   /** 算式里按了这个键：回要交给 push 的字符码点，不是算式字符回 0 */
   public static expressionChar(codepoint: number): number {
     return Native.expressionChar(codepoint);
@@ -353,32 +346,7 @@ export class ImeEngine {
     return Native.keyboardPalette(theme, dark);
   }
 
-  // ---------- M6：云端与语音 ----------
-
-  public static setCloud(settings: object | null): boolean {
-    return Native.setCloud(ImeEngine.handle, settings);
-  }
-
-  public static setGlossFill(settings: object | null): boolean {
-    return Native.setGlossFill(ImeEngine.handle, settings);
-  }
-
-  public static translate(text: string): boolean {
-    return Native.translate(ImeEngine.translateTarget(), text);
-  }
-
-  public static pollTranslation(): string | null {
-    return Native.pollTranslation(ImeEngine.translateTarget());
-  }
-
-  public static cancelTranslation(): void {
-    Native.cancelTranslation(ImeEngine.translateTarget());
-  }
-
-  /** 翻译请求发到独立的轻量句柄（开着时），否则走主会话 */
-  private static translateTarget(): number {
-    return ImeEngine.translationHandle !== 0 ? ImeEngine.translationHandle : ImeEngine.handle;
-  }
+  // ---------- M6：语音识别 ----------
 
   public static setMetered(metered: boolean): void {
     Native.setMetered(ImeEngine.handle, metered);
@@ -386,26 +354,6 @@ export class ImeEngine {
 
   public static setSurrounding(before: string, after: string): void {
     Native.setSurrounding(ImeEngine.handle, before, after);
-  }
-
-  public static pollPrediction(): NativeFrame | null {
-    return Native.pollPrediction(ImeEngine.handle);
-  }
-
-  /** 浮动「青简翻译」条：要用了才建句柄，用完 destroyTranslation */
-  public static ensureTranslation(language: string): boolean {
-    if (ImeEngine.translationHandle === 0) {
-      ImeEngine.translationHandle =
-        Native.createTranslation(ImeEngine.dataDir, ImeEngine.userDir, language);
-    }
-    return ImeEngine.translationHandle !== 0;
-  }
-
-  public static destroyTranslation(): void {
-    if (ImeEngine.translationHandle !== 0) {
-      Native.destroy(ImeEngine.translationHandle);
-      ImeEngine.translationHandle = 0;
-    }
   }
 
   public static commitVoice(text: string): NativeFrame | null {

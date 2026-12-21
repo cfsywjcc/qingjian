@@ -4,7 +4,7 @@
  *   写 manifest.json（含每个文件的大小与 SHA-256），再用 zlib 打成 zip 放到共享目录 backup/。
  * - 恢复：解压到临时目录，先校验 manifest 与每个文件的 SHA-256，再覆盖回扩展自己的目录；
  *   也支持恢复旧版逐个导出的 .tsv / .json 学习数据文件。
- * 云端密钥（SecretStore）与剪贴板历史不进备份包。
+ * 剪贴板历史不进备份包。
  */
 import { fileIo } from '@kit.CoreFileKit';
 import { zlib } from '@kit.BasicServicesKit';
@@ -16,7 +16,6 @@ import { ImeShare } from './ImeShare';
 import { LocalVoiceStateFile } from './LocalVoiceState';
 import { AssetRequest, AssetState, Native } from './Native';
 import {
-  ContactJson,
   TransferBackupJson,
   TransferFileJson,
   TransferManifestFileJson,
@@ -438,13 +437,6 @@ export class ImeBackup {
 
   private static async addSettings(stage: string, manifest: TransferManifestJson): Promise<void> {
     await ImeBackup.addText('settings/settings.json', JSON.stringify(ImePrefs.snapshot()), stage, manifest);
-    const contacts = ImeShare.contactsPath();
-    if (contacts !== '' && ImeBackup.exists(contacts)) {
-      const text = ImeBackup.readText(contacts);
-      if (text.length > 0) {
-        await ImeBackup.addText('settings/contacts.json', text, stage, manifest);
-      }
-    }
   }
 
   private static async runBackup(scope: string): Promise<TransferBackupJson> {
@@ -663,16 +655,6 @@ export class ImeBackup {
           } catch (err) {
             // 单个设置文件坏了继续
           }
-        } else if (entry.path === 'settings/contacts.json') {
-          const contactsPath = ImeShare.contactsPath();
-          if (contactsPath !== '') {
-            const ok = await ImeBackup.copyFile(src, contactsPath);
-            if (ok) {
-              ImeBackup.loadContactsFromText(ImeBackup.readText(src));
-              files++;
-              touchedSettings = true;
-            }
-          }
         }
       }
       const scopeName = scope === 'learning' ? '学习数据' : scope === 'dicts' ? '词库'
@@ -686,22 +668,6 @@ export class ImeBackup {
       };
     } finally {
       ImeBackup.removeTree(work);
-    }
-  }
-
-  private static loadContactsFromText(text: string): void {
-    try {
-      const names = JSON.parse(text) as string[];
-      if (!Array.isArray(names) || names.length === 0) {
-        return;
-      }
-      const contacts: ContactJson[] = [];
-      for (const name of names) {
-        contacts.push({ name: name, details: [] });
-      }
-      ImeEngine.setContacts(contacts, true);
-    } catch (err) {
-      // 通讯录坏了跳过
     }
   }
 

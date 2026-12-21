@@ -123,8 +123,13 @@ export struct AsrModelCard {
     return this.received > 0 ? `下载中 · 已收 ${mb(this.received)} MB` : '正在连接…';
   }
 
-  /** 下载前确认，避免误触直接消耗流量 */
+  /** 下载前确认，避免误触直接消耗流量；主应用还要先确认共享沙箱可用 */
   private confirmStart(): void {
+    if (!this.inExtension && !ImeShare.isUsable()) {
+      this.message = '共享沙箱不可用，主应用无法下载本地语音模型；请到输入法面板的「设置 → 语音识别」里下载';
+      this.toast(this.message);
+      return;
+    }
     AlertDialog.show({
       title: '下载本地语音模型',
       message: `将联网下载本地语音模型（${this.tier}，${this.sizeText}），下载后自动启用本地识别。建议在 Wi-Fi 环境下下载，确定继续吗？`,
@@ -153,8 +158,8 @@ export struct AsrModelCard {
         this.toast('拿不到应用目录');
         return;
       }
-    } else if (ImeShare.assetDir().length === 0) {
-      this.message = '共享目录不可用，请在输入法面板 → 设置 → 资源下载 中下载';
+    } else if (!ImeShare.isUsable() || ImeShare.assetDir().length === 0) {
+      this.message = '共享沙箱不可用，主应用无法下载本地语音模型；请到输入法面板的「设置 → 语音识别」里下载';
       this.toast(this.message);
       return;
     }
@@ -282,7 +287,7 @@ export struct AsrModelCard {
             });
             this.message = res.message;
             this.toast('模型已装好，已启用本地识别');
-            await ImeSession.applyCloudVoice();
+            await ImeSession.applyVoice();
             this.refresh();
             this.onChanged();
           } else {
@@ -430,13 +435,18 @@ export struct AsrModelCard {
       enabled: true, tier: this.tier, dir: dir
     });
     this.message = '已启用本地识别';
-    await ImeSession.applyCloudVoice();
+    await ImeSession.applyVoice();
     this.refresh();
     this.onChanged();
   }
 
   /** 删除前确认，并提醒先到主应用备份到本地 */
   private confirmRemove(): void {
+    if (!this.inExtension && !ImeShare.isUsable()) {
+      this.message = '共享沙箱不可用，主应用无法删除本地语音模型；请到输入法面板的「设置 → 语音识别」里删除';
+      this.toast(this.message);
+      return;
+    }
     AlertDialog.show({
       title: '删除本地语音模型',
       message: '删除后需要重新下载才能恢复。建议先到主应用「设置 → 数据」里备份到本地（完整备份或对应备份），再删除。确定要删除吗？',
@@ -459,6 +469,11 @@ export struct AsrModelCard {
       return;
     }
     if (!this.inExtension) {
+      if (!ImeShare.isUsable()) {
+        this.message = '共享沙箱不可用，主应用无法删除本地语音模型；请到输入法面板的「设置 → 语音识别」里删除';
+        this.toast(this.message);
+        return;
+      }
       const cmd: TransferCommandJson = {
         id: Date.now(),
         op: 'removeAsset',
@@ -497,7 +512,7 @@ export struct AsrModelCard {
       dir: ImePrefs.voiceLocalDir()
     });
     this.message = '已删除模型';
-    await ImeSession.applyCloudVoice();
+    await ImeSession.applyVoice();
     this.refresh();
     this.onChanged();
   }

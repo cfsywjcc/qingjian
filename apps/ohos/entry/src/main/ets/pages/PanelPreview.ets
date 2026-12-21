@@ -75,8 +75,7 @@ struct PanelPreview {
   private isKeyboardMode(): boolean {
     return this.mode === ImeState.MODE_QWERTY || this.mode === ImeState.MODE_NINE
       || this.mode === ImeState.MODE_NUMBER || this.mode === ImeState.MODE_SYMBOL_PAD
-      || this.mode === ImeState.MODE_RESIZE || this.mode === ImeState.MODE_VOICE_NOTICE
-      || this.mode === ImeState.MODE_TRANSLATE_NOTICE;
+      || this.mode === ImeState.MODE_RESIZE || this.mode === ImeState.MODE_VOICE_NOTICE;
   }
 
   /** 悬浮编辑框预览 chip：开 / 关叠加层并同步键区高度基准（面板总高加了 190） */

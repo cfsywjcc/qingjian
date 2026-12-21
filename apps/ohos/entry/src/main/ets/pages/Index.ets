@@ -2,7 +2,7 @@
  * 设置应用入口（原型 A1 首页 / A2 设置主页 / A7 生词本）：三 tab + 二级页。
  * 三个 tab 共用一份 AppStorage 状态，键盘相关的开关与输入法面板同一份数据，
  * 改动即时反映到软键盘上。数据全从内核 store 出口读（统计 / 生词本 / 词库），
- * 二级页（A3–A10 与联网服务）经 SettingsNav 承载，与键盘面板里的设置同一套组件。
+ * 二级页（A3–A10、语音识别、隐私政策）经 SettingsNav 承载，与键盘面板里的设置同一套组件。
  * 试打框可直接验证输入法。
  */
 import { abilityAccessCtrl, bundleManager, common, Context, Want } from '@kit.AbilityKit';
@@ -14,6 +14,7 @@ import { ImeState } from '../inputmethod/model/ImeState';
 import { jNum } from '../inputmethod/model/Json';
 import { SettingsNav } from '../settings/SettingsNav';
 import { VocabView } from '../settings/VocabView';
+import { PrivacyPolicyView } from '../settings/PrivacyPage';
 import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
 
 /** 学习语言选项（与 Core 的 learning_languages 一致） */
@@ -97,7 +98,6 @@ struct SettingsHome {
   @State dictCount: string = '';
   @State langName: string = '英语';
   @State langCode: string = 'en';
-  @State cloudState: string = '未配置';
   @State voiceState: string = '未配置';
   @State clipboardState: string = '最多 1000 条';
   @State version: string = '1.0.0';
@@ -109,6 +109,8 @@ struct SettingsHome {
   @State imeAction: string = '去设置';
   /** 学习语言单选弹层 */
   @State showLangPicker: boolean = false;
+  /** 是否已同意隐私政策（首次启动先看政策，同意后才进主界面） */
+  @State privacyAgreed: boolean = false;
 
   private imePicker: CustomDialogController = new CustomDialogController({
     builder: InputMethodListDialog(),
@@ -116,20 +118,64 @@ struct SettingsHome {
   });
 
   aboutToAppear(): void {
+    const ctx = this.getUIContext().getHostContext() as Context;
+    ImePrefs.init(ctx);
+    this.privacyAgreed = ImePrefs.privacyAgreed();
+    if (!this.privacyAgreed) {
+      return;
+    }
+    this.enterApp(ctx);
+  }
+
+  /** 同意隐私政策后（或本来已同意）进入主界面：初始化会话、申请麦克风权限、读快照 */
+  private enterApp(ctx: Context): void {
     // 设置页与输入法面板共用一份键位状态
     if (AppStorage.get<string>(ImeState.MODE) === undefined) {
       ImeSession.init();
     }
-    const ctx = this.getUIContext().getHostContext() as Context;
-    ImePrefs.init(ctx);
     this.requestMicPermission(ctx);
     // 共享目录只做文件中转：先读扩展写来的状态快照（设置/统计/生词本/词库）
     ImeTransfer.hydrateSettings();
     this.refresh();
   }
 
+  /** 点「同意并继续」：记录同意并进入主界面 */
+  private acceptPrivacy(): void {
+    const ctx = this.getUIContext().getHostContext() as Context;
+    if (AppStorage.get<string>(ImeState.MODE) === undefined) {
+      ImeSession.init();
+    }
+    ImePrefs.setPrivacyAgreed(true);
+    this.privacyAgreed = true;
+    this.enterApp(ctx);
+  }
+
+  /** 点「不同意」：说明后退出应用 */
+  private declinePrivacy(): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    AlertDialog.show({
+      title: '无法使用青简RQ',
+      message: '你需要同意《青简RQ隐私政策》后才能使用青简RQ。不同意将退出应用。',
+      primaryButton: {
+        value: '退出',
+        action: (): void => {
+          ctx.terminateSelf().catch((): void => {
+          });
+        }
+      },
+      secondaryButton: {
+        value: '再次查看',
+        action: (): void => {
+        }
+      }
+    });
+  }
+
   onPageShow(): void {
-    // 从系统设置 / 二级页回来时刷新输入法状态与数据
+    // 未同意隐私政策时停留在政策页；同意后刷新输入法状态与数据
+    if (!this.privacyAgreed) {
+      return;
+    }
     this.refresh();
   }
 
@@ -206,10 +252,7 @@ struct SettingsHome {
     this.themeName = ImePrefs.theme() === 'qingjian' ? '青简绿' : ImePrefs.theme();
     this.langCode = ImePrefs.learningLanguage();
     this.langName = this.langLabel(this.langCode);
-    this.cloudState = ImePrefs.cloudBaseUrl().length > 0
-      ? (ImePrefs.cloudPredict() ? '云联想开' : '只翻译') : '未配置';
-    this.voiceState = ImePrefs.voiceProvider() === 'volcengine' ? '火山引擎'
-      : ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
+    this.voiceState = ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
     let clip = `最多 ${ImePrefs.clipboardLimit()} 条`;
     if (state !== null && state.clipboardCount !== undefined) {
       clip += ` · 已存 ${state.clipboardCount} 条`;
@@ -595,6 +638,10 @@ struct SettingsHome {
 
   /** 系统返回（手势 / 导航栏）：二级页先弹栈，弹完才让系统退出应用 */
   onBackPress(): boolean {
+    // 未同意隐私政策时返回键不关闭政策页（须点「同意并继续」或「不同意」）
+    if (!this.privacyAgreed) {
+      return true;
+    }
     if (this.showLangPicker) {
       this.showLangPicker = false;
       return true;
@@ -696,11 +743,12 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '打字' })
         SetGroup() {
-          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 5)
-          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 5)
-          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 2, 5)
-          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 3, 5)
-          this.navRow(new SettingsRow('handwrite', '手写', ''), 4, 5)
+          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 6)
+          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 6)
+          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 2, 6)
+          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 3, 6)
+          this.navRow(new SettingsRow('handwrite', '手写', ''), 4, 6)
+          this.navRow(new SettingsRow('voice', '语音识别', this.voiceState), 5, 6)
         }
 
         SetGroupTitle({ label: '学语言' })
@@ -713,17 +761,6 @@ struct SettingsHome {
         SetGroup() {
           this.navRow(new SettingsRow('clipboard', '剪贴板', this.clipboardState), 0, 1)
         }
-
-        SetGroupTitle({ label: '联网服务' })
-        SetGroup() {
-          this.navRow(new SettingsRow('cloud', '云端大模型', this.cloudState), 0, 2)
-          this.navRow(new SettingsRow('voice', '语音识别', this.voiceState), 1, 2)
-        }
-        Text('都用你自己填的服务；不填时青简完全离线。')
-          .fontSize(12)
-          .fontColor($r('app.color.set_sub'))
-          .width('100%')
-          .padding({ left: 4, top: 8 })
 
         SetGroupTitle({ label: '其他' })
         SetGroup() {
@@ -787,6 +824,17 @@ struct SettingsHome {
 
   build() {
     Stack() {
+      if (!this.privacyAgreed) {
+        PrivacyPolicyView({
+          consentMode: true,
+          onAgree: (): void => {
+            this.acceptPrivacy();
+          },
+          onDecline: (): void => {
+            this.declinePrivacy();
+          }
+        })
+      } else {
       Column() {
         Row() {
           Column().width(40)
@@ -855,6 +903,7 @@ struct SettingsHome {
 
       if (this.showLangPicker) {
         this.langPickerOverlay()
+      }
       }
     }
     .width('100%')

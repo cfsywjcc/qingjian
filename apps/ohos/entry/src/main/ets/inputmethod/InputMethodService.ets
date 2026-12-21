@@ -14,6 +14,7 @@ import { ImeDataSync } from './model/ImeDataSync';
 import { ImeEngine } from './model/ImeEngine';
 import { ImePrefs } from './model/ImePrefs';
 import { ImeShare } from './model/ImeShare';
+import { ImeState } from './model/ImeState';
 import { Native } from './model/Native';
 import { Palette } from './model/Palette';
 import { KeyFeedback } from './model/KeyFeedback';
@@ -27,6 +28,8 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
     ImeSession.init();
     // 设置落盘（dataGroupIds 批下来时与主应用走共享沙箱）
     ImePrefs.init(this.context);
+    // 隐私政策：共享 prefs 可用时以主应用的同意状态为准；不可用时无法判定，不拦截以免键盘不可用
+    AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
     // 按键音与振动：音效池只读包内 rawfile，基础体验模式下调用会失败并静默降级
     KeyFeedback.init(this.context);
     PanelController.onCreate(this.context);
@@ -43,7 +46,7 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
           const userDir = group !== '' ? `${group}/user` : `${this.context.filesDir}/user`;
           if (dataDir2 !== '') {
             ImeEngine.start(dataDir2, userDir);
-            // 主应用放进共享沙箱的词库与通讯录在这里接进来
+            // 主应用放进共享沙箱的词库在这里接进来
             ImeDataSync.sync(this.context);
           }
           hilog.info(DOMAIN, TAG,

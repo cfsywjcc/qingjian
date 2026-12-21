@@ -6,7 +6,6 @@
 import { inputMethod } from '@kit.IMEKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
-import { connection } from '@kit.NetworkKit';
 import { ImeState } from './ImeState';
 import { ImeEngine } from './ImeEngine';
 import { ImePrefs } from './ImePrefs';
@@ -16,8 +15,7 @@ import { PhysicalDevice } from './PhysicalDevice';
 import { Palette } from './Palette';
 import { ClipboardStore, PhraseStore } from './PanelStores';
 import { FloatingEditorModel } from './FloatingEditorModel';
-import { CloudCfg, VoiceCfg } from './SettingsJson';
-import { SecretStore } from './SecretStore';
+import { VoiceCfg } from './SettingsJson';
 import { ShuangpinKeys } from './ShuangpinKeys';
 import { StripRenderer } from './StripRenderer';
 import { DesktopRenderer } from './DesktopRenderer';
@@ -47,7 +45,7 @@ export class ImeSession {
    *  syncEngine 全过程中为真，真实按键路径为假 */
   private static desktopRevealMuted: boolean = false;
 
-  /** 上次交给引擎的语音配置（JSON）；同一份不重建识别方（见 applyCloudVoice） */
+  /** 上次交给引擎的语音配置（JSON）；同一份不重建识别方（见 applyVoice） */
   private static appliedVoice: string = '';
 
   /** 注册会话复位；在 InputMethodService.onCreate 里调用 */
@@ -55,7 +53,7 @@ export class ImeSession {
     ImeState.init();
     Palette.refresh();
     ImeSession.subscribeSettingsChanged();
-    // 备份恢复完成后（异步）重新同步方案 / 外观 / 云端 / 语音
+    // 备份恢复完成后（异步）重新同步方案 / 外观 / 语音
     ImeTransfer.onRestored = (): void => {
       ImeSession.syncEngine();
     };
@@ -114,6 +112,11 @@ export class ImeSession {
         events: [ImeSession.SETTINGS_EVENT]
       });
       commonEventManager.subscribe(subscriber, (): void => {
+        // 主应用里点了「同意并继续」等改动：先刷新隐私同意状态，再按组字状态决定是否全量同步
+        if (ImeEngine.extension) {
+          ImePrefs.reload();
+          AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
+        }
         // 组字中不全量同步（syncEngine 的方案切换会清组字），等这轮输入结束
         if (ImeState.hasComposition()) {
           return;
@@ -122,7 +125,7 @@ export class ImeSession {
         if (ImeEngine.extension) {
           ImeDataSync.consumePending();
         }
-        // 重读 prefs 并全量同步（方案 / 外观 / 云端 / 面板高度），幂等
+        // 重读 prefs 并全量同步（方案 / 外观 / 语音 / 面板高度），幂等
         ImeSession.syncEngine();
       });
     } catch (err) {
@@ -132,6 +135,11 @@ export class ImeSession {
 
   /** 引擎装好（或换输入框）后同步一次方案与外观 */
   public static syncEngine(): void {
+    // 扩展里每次唤起都重读 prefs：主应用可能刚同意隐私政策（广播丢失时也靠这里补上）
+    if (ImeEngine.extension) {
+      ImePrefs.reload();
+      AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
+    }
     if (!ImeEngine.ready()) {
       return;
     }
@@ -172,8 +180,8 @@ export class ImeSession {
     // 剪贴板历史与常用语从盘里读进来（面板打开时也会再刷）
     ClipboardStore.reload();
     PhraseStore.reload();
-    // 云端与语音（异步：密钥经 Asset Store Kit 读）
-    ImeSession.applyCloudVoice();
+    // 语音识别（仅本地离线模型）
+    ImeSession.applyVoice();
     StripRenderer.setAppearance(ImePrefs.theme(), ImePrefs.candidateScale());
     StripRenderer.update();
     ImeSession.desktopRevealMuted = false;
@@ -198,50 +206,22 @@ export class ImeSession {
     ImeSession.applyFrame(ImeEngine.setOptions(ImePrefs.optionsObject()));
   }
 
-  // ---------- M6：云端与语音 ----------
+  // ---------- M6：语音识别 ----------
 
   /**
-   * 云联想 / 释义兜底 / 语音识别按设置接进引擎（设置页存好、inputStart 各一次）。
-   * 密钥从 Asset Store Kit 读（明文只在这一瞬间的 JSON 里）；没配密钥就是 null（引擎断开，静默降级）。
+   * 语音识别按设置接进引擎（设置页存好、inputStart 各一次）。
+   * 只支持本地离线模型；没装模型就是 null（引擎断开，静默降级）。
    */
-  public static async applyCloudVoice(): Promise<void> {
+  public static async applyVoice(): Promise<void> {
     if (!ImeEngine.ready()) {
       return;
     }
-    const baseUrl = ImePrefs.cloudBaseUrl();
-    const model = ImePrefs.cloudModel();
-    const apiKey = await SecretStore.get(SecretStore.CLOUD_KEY);
-    // 「只在 Wi-Fi 下用」：当前网络是计费网络时按未配置处理（静默降级）
-    let netOk = true;
-    if (ImePrefs.cloudWifiOnly()) {
-      netOk = await ImeSession.onUnmetered();
-    }
-    let cloud: CloudCfg | null = null;
-    if (baseUrl.length > 0 && model.length > 0 && apiKey !== null && apiKey.length > 0 && netOk) {
-      cloud = {
-        base_url: baseUrl,
-        model: model,
-        api_key: apiKey,
-        predict: ImePrefs.cloudPredict()
-      };
-    }
-    ImeEngine.setCloud(cloud);
-    // 释义兜底是独立开关（手机上不随云联想开）
-    ImeEngine.setGlossFill(cloud !== null && ImePrefs.glossFill() ? cloud : null);
-
-    const voiceKey = await SecretStore.get(SecretStore.VOICE_KEY);
     const provider = ImePrefs.voiceProvider();
     // 主应用与输入法扩展没共享沙箱时 prefs 不通：以共享状态目录里的状态文件为准（主应用设置页写）
     const stateDir = ImeShare.stateDir(ImeEngine.dataDir);
     const fileState = stateDir.length > 0 ? LocalVoiceStateFile.read(stateDir) : null;
     let voice: VoiceCfg | null = null;
-    if (provider === 'volcengine' && voiceKey !== null && voiceKey.length > 0) {
-      voice = {
-        provider: provider,
-        api_key: voiceKey,
-        resource_id: ImePrefs.voiceResourceId()
-      };
-    } else if (provider === 'local' && ImePrefs.voiceLocalReady()) {
+    if (provider === 'local' && ImePrefs.voiceLocalReady()) {
       // 模型目录由内核按 local_dir 绝对路径找；ONNX Runtime 动态库随 HAP 的 libs 打进进程，内核自己定位
       voice = {
         provider: 'local',
@@ -250,7 +230,7 @@ export class ImeSession {
         local_tier: ImePrefs.voiceLocalTier(),
         local_dir: ImePrefs.voiceLocalDir()
       };
-    } else if (provider !== 'volcengine' && fileState !== null && fileState.enabled) {
+    } else if (fileState !== null && fileState.enabled) {
       const tier = fileState.tier;
       const dir = fileState.dir.length > 0 ? fileState.dir : `${ImeEngine.dataDir}/models/asr/${tier}`;
       voice = {
@@ -270,42 +250,9 @@ export class ImeSession {
     }
   }
 
-  /** 云联想结果轮询（停键后的防抖由引擎负责；有新帧就翻给界面） */
-  public static pollPrediction(): void {
-    const frame = ImeEngine.pollPrediction();
-    if (frame !== null) {
-      ImeSession.applyFrame(frame);
-    }
-  }
-
-  /** 快捷翻译：发一句（译文经 pollTranslation 轮询取，面板自己驱动） */
-  public static requestTranslation(text: string): boolean {
-    return ImeEngine.translate(text);
-  }
-
-  public static pollTranslation(): string | null {
-    return ImeEngine.pollTranslation();
-  }
-
-  public static cancelTranslation(): void {
-    ImeEngine.cancelTranslation();
-  }
-
-  /** 浮动编辑条开着时关输入统计（快捷翻译 / 常用语编辑） */
+  /** 浮动编辑条开着时关输入统计（常用语 / 剪贴板编辑） */
   public static setMetered(metered: boolean): void {
     ImeEngine.setMetered(metered);
-  }
-
-  /** 当前网络是不是不计量（Wi-Fi）；取不到按 true（网络判断失败时不拦云端） */
-  private static async onUnmetered(): Promise<boolean> {
-    try {
-      const netHandle = await connection.getDefaultNet();
-      const capabilities = await connection.getNetCapabilities(netHandle);
-      const caps: number[] = capabilities.networkCap ?? [];
-      return caps.indexOf(connection.NetCap.NET_CAPABILITY_NOT_METERED) >= 0;
-    } catch (err) {
-      return true;
-    }
   }
 
   /** 输入方案进引擎：pinyin26 全关；双拼 / 五笔 / 注音 / 日语各开各的（M3） */
@@ -348,10 +295,10 @@ export class ImeSession {
     ImeSession.applyFrame(ImeEngine.escape());
   }
 
-  /** 提示条（语音/翻译未配置）只是提示，一旦真的开始敲键盘就退回原键盘形态 */
+  /** 提示条（语音未配置）只是提示，一旦真的开始敲键盘就退回原键盘形态 */
   private static exitNotice(): void {
     const cur = ImeState.mode();
-    if (cur === ImeState.MODE_VOICE_NOTICE || cur === ImeState.MODE_TRANSLATE_NOTICE) {
+    if (cur === ImeState.MODE_VOICE_NOTICE) {
       ImeSession.backToPrevMode();
     }
   }
@@ -977,7 +924,7 @@ export class ImeSession {
     ImeSession.setMode(ImeState.MODE_PICKER);
   }
 
-  /** 打开键盘面板里的设置（不依赖主应用；导入 / 通讯录只有主应用能做） */
+  /** 打开键盘面板里的设置（不依赖主应用；导入词库只有主应用能做） */
   public static openSettings(): void {
     ImeSession.setMode(ImeState.MODE_SETTINGS);
   }
@@ -1080,43 +1027,6 @@ export class ImeSession {
   public static cancelHoldVoice(): void {
     ImeSession.hideHoldVoice();
     Recorder.cancel();
-  }
-
-  /** 快捷翻译入口（工具栏「翻译」，M6）：配好云端进翻译条，没配走提示条 */
-  public static openTranslate(): void {
-    if (ImePrefs.cloudBaseUrl().length > 0) {
-      ImeSession.setMode(ImeState.MODE_TRANSLATE);
-    } else {
-      ImeSession.setMode(ImeState.MODE_TRANSLATE_NOTICE);
-    }
-  }
-
-  /**
-   * 快捷翻译条的引擎侧：轻量 Engine（只做翻译，不占输入会话的云端词槽）。
-   * 返回发没发出去；译文经 translationPolling 取。
-   */
-  public static ensureTranslation(): boolean {
-    return ImeEngine.ensureTranslation(ImePrefs.learningLanguage());
-  }
-
-  public static translateText(text: string): boolean {
-    const sent = ImeSession.ensureTranslation() && ImeEngine.translate(text);
-    if (!sent) {
-      ImeSession.destroyTranslation();
-    }
-    return sent;
-  }
-
-  public static translationPolling(): string | null {
-    const text = ImeEngine.pollTranslation();
-    if (text !== null) {
-      ImeSession.destroyTranslation();
-    }
-    return text;
-  }
-
-  public static destroyTranslation(): void {
-    ImeEngine.destroyTranslation();
   }
 
   /** 打开定制工具栏 */

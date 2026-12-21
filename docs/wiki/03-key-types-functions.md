@@ -44,9 +44,9 @@ ArkTS 侧 `Native.ets` 把 C ABI 返回值转成接口类型；`.so` 未加载�
 | `ImeSession` | 按键动作统一入口：调 `ImeEngine` 出帧 → 翻译成 `InputClient` 调用（上屏/删字）→ 写 AppStorage；`syncEngine()` 全量同步方案/外观/云端/语音；设置广播订阅与防抖 |
 | `ImePrefs` | preferences（`qj_prefs`，优先 `dataGroupId: qingjian`，失败退回本沙箱）↔ AppStorage ↔ 引擎选项；类型化读写与默认值 |
 | `ImeState` | AppStorage 键常量与状态初始化/复位 |
-| `ImeShare` | 共享目录（`getGroupDir('qingjian')`）路径：`stateDir`、`incomingDir`、`manifestPath`、`contactsPath`、`outboxPath`、`inboxPath`、`exportDir` |
+| `ImeShare` | 共享目录（`getGroupDir('qingjian')`）路径：`stateDir`、`incomingDir`、`manifestPath`、`outboxPath`、`inboxPath`、`exportDir` |
 | `ImeTransfer` | 主应用↔输入法扩展的文件中转协议：设置补丁、命令队列、状态快照、导出文件；扩展侧消费请求并写快照，主应用侧只读写中转文件 |
-| `ImeDataSync` | 扩展启动同步：导入 `incoming/` 词库、读 `contacts.json`、消费 `ImeTransfer` 请求、写状态快照/导出文件 |
+| `ImeDataSync` | 扩展启动同步：导入 `incoming/` 词库、消费 `ImeTransfer` 请求、写状态快照/导出文件 |
 | `PanelController` | 输入法框架事件（inputStart/inputStop 等）与面板形态粘合 |
 | `PanelStores` | `ClipboardStore`、`PhraseStore`（落盘、按条数截断） |
 | `SettingsJson` | 壳↔内核 JSON 类型（`InputOptionsJson`、`ClipReqJson`、`VocabularyRequestJson`、`DictRequestJson`、`CloudCfg`、`VoiceCfg`、`ContactJson`、`ManifestJson`、`Transfer*Json`） |

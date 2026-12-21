@@ -5,13 +5,18 @@
 五样在壳里都是可选的：general 少些词、glossary-en 只服务青简翻译、glossary-zh 只影响「输入英文单词时显示中文释义」、
 lm 缺失降级词频整句、asr 未接。下载地址与哈希全部 2026-12-12～13 实测可访问。
 
+**下载源顺序约定**：所有资源下载的首先链接都不能是 Gitee（Gitee 仓库容易被封），GitHub / ModelScope 为主源，Gitee 只放最后备用。
+GitLab 镜像仓库（`gitlab.com/qingjian-team/qingjian-dicts`、`gitlab.com/qingjian-team/qingjian-models`）2026-12-21 查过：仓库存在，
+但 Releases 与 Package Registry 都是空的，没有可直接下载的附件，所以暂时不能补充 GitLab 备用下载链接；后续上传同名 Release 附件后，
+把 `https://gitlab.com/qingjian-team/<仓库>/-/releases/download/<标签>/<文件>`（或 GitLab 实际附件地址）追加到对应 `urls` 末尾、Gitee 之前即可。
+
 ## 一、通用扩展词库 general.qj（64.4 MB → qjz 21.6 MB）
 
 来源词库仓库 `qingjian-team/qingjian-dicts`，Release 附件本身就是 gzip 压缩态 `.qjz`，
 下载后 gzip 解成 `general.qj`（`.qjz` 格式见 `crates/qingjian-format/src/qjz/`，可直接 `qjz::unpack`）。
 
-- Gitee：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz>
-- GitHub：<https://github.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz>
+- GitHub（主源）：<https://github.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz>
+- Gitee（备用）：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz>
 - SHA-256（压缩态 `.qjz`）：`d42ec2a20193396aaa967b1f2e05e31dfbc5bac790465b6464b975f4e439672b`
 - 本地缓存：`target/release-data/dicts/general-v1.0.1.qjz`（22,654,704 字节，哈希已核对）
 - 标签 `general-v1.0.1` 来自 `tools/release/dicts.lock`；SHA 一致才解开，别跳过校验。
@@ -22,8 +27,8 @@ lm 缺失降级词频整句、asr 未接。下载地址与哈希全部 2026-12-1
 与通用词库同一个仓库、同一套规则：Release 附件就是 gzip 的 `.qjz`，解开为 `glossary-en.qj`，
 落 `data_dir/glossary-en.qj`，内核 `packed_or_tsv(data_dir, "glossary-en")` 就能找到。
 
-- Gitee：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz>
-- GitHub：<https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz>
+- GitHub（主源）：<https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz>
+- Gitee（备用）：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz>
 - SHA-256（压缩态 `.qjz`）：`17f0b54d167736593373555686fa06a157e3af87d7b55b73e339a587cc70d80f`
 - 本地缓存：`target/release-data/dicts/glossary-en-v1.0.0.qjz`（5,678,168 字节，哈希已核对）
 - 标签 `glossary-en-v1.0.0` 来自 `tools/release/dicts.lock`。
@@ -34,8 +39,8 @@ lm 缺失降级词频整句、asr 未接。下载地址与哈希全部 2026-12-1
 
 ## 三、中文释义表 glossary-zh.qj（2.9 MB → qjz 0.96 MB）
 
-- Gitee：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz>
-- GitHub：<https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz>
+- GitHub（主源）：<https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz>
+- Gitee（备用）：<https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz>
 - SHA-256（压缩态 `.qjz`）：`d609ecb78ab1694d0f693b17e1a3e9a2b2b358957d1e165208d3edbc376c3a45`
 - 本地缓存：`target/release-data/dicts/glossary-zh-v1.0.0.qjz`（959,801 字节，哈希已核对）
 - **谁在用**：`assemble()` 里 `with_english_translator` 装的就是这份（`glossary_path(..., Language::Chinese)`），
@@ -47,9 +52,9 @@ lm 缺失降级词频整句、asr 未接。下载地址与哈希全部 2026-12-1
 来源模型仓库 `qingjian-team/qingjian-models`，Release 附件按 manifest 分块（当前只有 1 块），
 下载分块拼回 `lm-v1.0.0.tar.gz`，解包取里面的 `lm.qj`。
 
-- 分块清单（先读）：<https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0/manifest.json>
-- 分块直链：<https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0/lm-v1.0.0.tar.gz.part1>
-- GitHub 同路径亦可：`.../releases/download/lm-v1.0.0/lm-v1.0.0.tar.gz.part1`
+- 分块清单（先读，GitHub 主源）：<https://github.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0/manifest.json>
+- 分块直链（GitHub 主源）：<https://github.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0/lm-v1.0.0.tar.gz.part1>
+- Gitee 同路径（备用）：`https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0/lm-v1.0.0.tar.gz.part1`
 - SHA-256（拼回的 `.tar.gz`）：`34c7e5f95874726de7fa4e1808e140083266facf00fe1dc3c391427d4538ea7f`
 - 本地缓存：`target/release-data/models/lm-v1.0.0.tar.gz`（19,257,224 字节，哈希已核对）
 - 逻辑见 `tools/release/models-fetch.py`；`crates/qingjian-shell/src/assembly.rs` 在 `lm.qj` 缺失时

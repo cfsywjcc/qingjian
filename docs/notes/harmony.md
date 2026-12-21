@@ -141,6 +141,9 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
   经 `set_options` 整份交引擎（与安卓同构），键面 / 工具栏 / 主题这类纯 UI 项留在壳侧。写盘同步走 `putSync + flush`（KeyboardController 非 UI、启动早期就要读）。
 - **主应用与扩展是两个沙箱**：preferences 与学习数据都先试共享沙箱（module.json5 配了 `dataGroupIds: ["qingjian"]`，
   `preferences.getPreferencesSync({dataGroupId})` 与 `context.getGroupDir()` 失败就退回本沙箱，不报错）。
+  `ImeShare.init()` 拿到共享目录后会试写一次探针文件 `.qingjian_probe`（写完即删），写不进去也按共享沙箱不可用处理；
+  `ImeShare.isUsable()` 是统一判断。主应用里共享沙箱不可用时，资源下载 / 删除（`AssetDownloadSettings`、`LocalModelSettings`）与词库导入
+  （`DictSettings`）在弹确认框 / 打开文件选择器之前就拦下，并弹 toast + 页面提示，引导到输入法面板操作（词库导入在扩展里本来就不开放，直接提示暂不可用）。
   **data-group-id 还没在 AGC 申请**（「开放能力管理 → 输入法应用内数据共享」，1–3 工作日），批下来前共享目录为空，跨进程中转不可用，属预期降级。
 - **共享目录是文件中转站（不承担功能实现）**：只传递数据，扩展负责真正的引擎与数据读写。主应用写的设置改动与命令进 `main-to-ime.json`
   （`settings` 快照 + `commands` 队列：导出 / 备份 / 恢复 / 清空学习数据 / 清空剪贴板 / 删词库 / 生词本查询与改动），扩展 `ImeDataSync.sync()`（onCreate）、
@@ -150,29 +153,28 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
 - **导出、备份与恢复（`ImeBackup`，在扩展里执行）**：导出仍把学习数据逐文件写到共享目录 `export/`，主应用用系统保存选择器（`DocumentViewPicker.save`）
   存到用户位置；数据页「恢复导出的文件」把选中的 `.tsv/.json` 拷进共享目录 `restore/` 并写 `restore` 命令，扩展覆盖回 userDir 后重建引擎，实现导出可逆。
   备份支持四个范围：`learning`（学习数据）、`dicts`（导入词库）、`resources`（在线下载的 `dicts/general.qj`、`glossary-en.qj`、`glossary-zh.qj`、
-  `lm.qj`、`models/asr/`）与 `full`（以上全部 + `settings/settings.json` + 可选 `settings/contacts.json`，不含云端密钥与剪贴板）。
+  `lm.qj`、`models/asr/`）与 `full`（以上全部 + `settings/settings.json`，不含剪贴板）。
   扩展把文件拷进临时目录、逐个算 SHA-256 写 `manifest.json`（`format: qingjian-backup`、`version: 1`、`scope`、`files[{path,size,sha256}]`），
   用 `@kit.BasicServicesKit` 的 `zlib.compressFile` 打成 zip 放到共享目录 `backup/`，结果写进 `ime-to-main.json` 的 `backup` 字段；主应用用 `save` 选择器保存。
   恢复时把选中的 zip 拷进共享目录 `restore/` 并写 `restore` 命令，扩展 `zlib.decompressFile` 解到临时目录，找到 `manifest.json` 后逐文件校验大小与
   SHA-256，再按 scope 覆盖回 userDir / userDir/dicts / dataDir，应用设置快照并重建引擎；结果写 `restore` 字段，`ImeTransfer.onRestored` 触发 `syncEngine`。
-- **词库导入与通讯录的跨沙箱通路**：主应用只负责把用户选的文件拷进共享沙箱 `incoming/`，扩展 `ImeDataSync.sync()`（onCreate）逐个调 `dictionaries` 出口导入
-  （转 .qj 进扩展 user/dicts/）、删源文件、把结果写 `manifest.json`。通讯录同理：`contacts.selectContacts` 用户手动选（批量读取鸿蒙不开放，
-  免了敏感权限），写共享目录 `contacts.json`，扩展读进 `set_contacts`。
+- **词库导入的跨沙箱通路**：主应用只负责把用户选的文件拷进共享沙箱 `incoming/`，扩展 `ImeDataSync.sync()`（onCreate）逐个调 `dictionaries` 出口导入
+  （转 .qj 进扩展 user/dicts/）、删源文件、把结果写 `manifest.json`。通讯录功能已从鸿蒙壳删除（`DictSettings` 通讯录开关、`contacts.json` 通路、
+  `ImeDataSync.loadContacts`、备份里的联系人姓名与 `Native.setContacts` / `ImeEngine.setContacts` 均已移除，Rust 内核的 `set_contacts` 保留）。
 - **按需资源下载的主应用通路**：资源与模型仍归扩展 `dataDir` 管理；主应用把文件流式下载到共享目录 `assets/`，写 `installAsset` 命令（kind / tier / src / sha256），扩展用 `ImeAssetInstall`（`assetInstallAsync` 轮询）校验并解包，结果与各资源安装状态写进 `ime-to-main.json` 的 `assets` / `assetPending` / `assetMessage`；删除走 `removeAsset` 命令。主应用设置主页的「资源下载」与语音识别页的本地模型卡片都走这条通路。
 - **主应用设置补齐**：设置主页按安卓版布局——状态卡用系统 `inputMethod` 查当前/启用状态（`InputMethodListDialog` 切换，未启用打开系统输入法设置）；
   学习语言在主页面弹单选；新增剪贴板设置页（条数档位来自内核 `setting_choices`，清空历史写命令给扩展）；词库页删词库、数据页导出/清空/详细日志、
   生词本查询与标认识/删除都按上面的文件中转走。扩展未实现的项（剪贴板记录开关/代码高亮、局域网同步、游戏键盘、滑行等）主应用不放。
-- **Asset Store Kit 当密钥库**（`SecretStore`，`@kit.AssetStoreKit` 的 asset add/get/remove）：api_key 只进系统级加密存储，
-  `CloudSettings` / `VoiceSettings` JSON 只在调 `qj_set_cloud` / `qj_set_voice` 那一瞬间含明文。配置的明面部分（base_url / model / 开关）存 preferences。
-  asset 的 SECRET 是 Uint8Array，读出来用 `util.TextDecoder` 解。
-- **翻译用独立句柄**：`qj_create_translation` 建 `assemble_translation` 的轻量 Engine（快捷翻译条的 `ImeEngine.translationHandle`），
-  `translate` / `pollTranslation` / `cancelTranslation` 按句柄非零路由过去，主会话的云联想词槽不受影响。Wi-Fi 限制按 `connection.getNetCapabilities`
-  的 `NET_CAPABILITY_NOT_METERED` 判，判不出按允许（不拦）。
+- **云端大模型、云端翻译与云端语音识别已从鸿蒙壳下线（2026-12-21）**：`CloudPage`、`TranslateBar`、工具栏「翻译」、语音识别页的云端选项、
+  `ImeSession.applyVoice` 的 volcengine 分支、`ImePrefs` 的 `cloud*` / `glossFill` / `voiceResourceId` 配置、`SecretStore`（Asset Store Kit 密钥库）
+  与 `Native.voiceTest` 等都已删除；`Native.ets` 也不再包 `setCloud` / `setGlossFill` / `translate` / `createTranslation` 等出口。
+  Rust 侧（`apps/ohos/core/src/cloud.rs`、`qingjian-shell`、`qingjian-predict`、`qingjian-voice` 的 volcengine）代码原样保留，需要时可再接回。
+  语音识别只保留本地离线模型，配置仅 `voiceProvider`（'' / local）与 `voiceLocal*`；旧版工具栏配置里的 `translate` 会在 `ImePrefs.filterTools` 里滤掉。
 - **语音录音**：AudioCapturer 16 kHz / 单声道 / S16LE，4096 字节块 `read` 循环转发 `qj_voice_feed`（NAPI 直接传 ArrayBuffer），
   200 ms 定时器 `qj_poll_voice` 取 `{kind, text}`（partial / final / error）。权限 `ohos.permission.MICROPHONE`（module.json5），
   没授权 `start` 返回 false，VoicePanel 显示红字。
 - **设置在键盘面板里就有一份**：`SettingsNav`（`ets/settings/`）被主应用二级页与 `SettingsPanel`（K16「设置」格）共用；
-  扩展里 `allowImport=false` 隐藏导入 / 通讯录（安全模式管控），其余就地可用。两边改的是同一批 AppStorage 键，改动即时生效。
+  扩展里 `allowImport=false` 隐藏导入词库（安全模式管控），其余就地可用。两边改的是同一批 AppStorage 键，改动即时生效。
 - **hvigor 命令行**：`hvigorw assembleHap` 要 `DEVECO_SDK_HOME` 指到 `DevEco Studio/sdk`（system env 没配时只报 00303217），Path 加上
   `tools/node` 与 `tools/hvigor/bin` 即可脱离 IDE 构建。
 - **store 出口的二次序列化坑**（真机炸过首页）：`store.rs` 第一版把 `stats_json` 等**已经序列化好的 JSON 字符串**再过一遍

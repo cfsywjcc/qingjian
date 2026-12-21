@@ -3,6 +3,9 @@
  * 基础词库、中文释义、英文词表、成语与手写模型随包；通用扩展词库、英文释义表、语言模型、语音模型
  * 都在这里按需下（前两者是 gzip 的 .qjz，装的时候由内核解开）。
  * 地址与 SHA-256 的出处见 docs/notes/ohos-ondemand-downloads.md（每次改这里同步那份文档）。
+ * 下载源顺序约定：GitHub / ModelScope 为主源，Gitee 只作最后备用（Gitee 仓库容易被封，不能放首先链接）。
+ * GitLab 镜像仓库（gitlab.com/qingjian-team/qingjian-dicts、qingjian-models）目前没有 Release / Package 附件，
+ * 暂不能补充为备用下载链接；后续在 GitLab 发布同名附件后，把地址追加到对应 urls 末尾即可（Gitee 仍放最后）。
  * 自定义链接走「安全粘贴」按钮读剪贴板，不接受手输输入框——输入法扩展里没有输入焦点，输入框没法用。
  */
 
@@ -17,7 +20,7 @@ export interface AssetSource {
   file: string;
   /** 解压后的目标与体积描述 */
   installed: string;
-  /** 一键下载的主源 / 备源（主源不通换备源；手写是成品文件，语言模型要拼分块，见注） */
+  /** 一键下载的主源 / 备源（按顺序尝试：主源不通换备源；主源不得是 Gitee，Gitee 仓库容易被封，只能放最后备用） */
   urls: string[];
   /** 原始下载包的 SHA-256；自定义链接没有可信哈希时留空，内核跳过校验 */
   sha256: string;
@@ -27,9 +30,9 @@ export interface AssetSource {
   tiers?: string[];
 }
 
-/** 语言模型的 tar.gz 分块：Release 附件名见 manifest.json，主源备源同路径 */
-const LM_BASE = 'https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0';
+/** 语言模型的 tar.gz 分块：Release 附件名见 manifest.json；GitHub 为主源，Gitee 只作最后备用 */
 const LM_BASE_GH = 'https://github.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0';
+const LM_BASE_GITEE = 'https://gitee.com/qingjian-team/qingjian-models/releases/download/lm-v1.0.0';
 const ASR_BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
 /** 语音模型 480ms 的 ModelScope 镜像（国内可直连）；160ms 经查 ModelScope / HuggingFace / Gitee 均无镜像 */
 const ASR_MODELSCOPE_480 = 'https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master';
@@ -43,8 +46,8 @@ export const ASSET_SOURCES: AssetSource[] = [
     file: 'general.qjz（gzip，解开为 general.qj）',
     installed: '约 64 MB',
     urls: [
-      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz',
-      'https://github.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz'
+      'https://github.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz',
+      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/general-v1.0.1/general.qjz'
     ],
     sha256: 'd42ec2a20193396aaa967b1f2e05e31dfbc5bac790465b6464b975f4e439672b',
     bytes: 22654704
@@ -56,8 +59,8 @@ export const ASSET_SOURCES: AssetSource[] = [
     file: 'glossary-en.qjz（gzip，解开为 glossary-en.qj）',
     installed: '约 14.8 MB',
     urls: [
-      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz',
-      'https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz'
+      'https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz',
+      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-en-v1.0.0/glossary-en.qjz'
     ],
     sha256: '17f0b54d167736593373555686fa06a157e3af87d7b55b73e339a587cc70d80f',
     bytes: 5678168
@@ -69,8 +72,8 @@ export const ASSET_SOURCES: AssetSource[] = [
     file: 'glossary-zh.qjz（gzip，解开为 glossary-zh.qj）',
     installed: '约 2.9 MB',
     urls: [
-      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz',
-      'https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz'
+      'https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz',
+      'https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-zh-v1.0.0/glossary-zh.qjz'
     ],
     sha256: 'd609ecb78ab1694d0f693b17e1a3e9a2b2b358957d1e165208d3edbc376c3a45',
     bytes: 959801
@@ -81,14 +84,14 @@ export const ASSET_SOURCES: AssetSource[] = [
     desc: '整句更通顺，不装时自动降级到词频整句',
     file: 'lm-v1.0.0.tar.gz（分块 part1，解开取 lm.qj）',
     installed: '约 43 MB',
-    urls: [`${LM_BASE}/lm-v1.0.0.tar.gz.part1`, `${LM_BASE_GH}/lm-v1.0.0.tar.gz.part1`],
+    urls: [`${LM_BASE_GH}/lm-v1.0.0.tar.gz.part1`, `${LM_BASE_GITEE}/lm-v1.0.0.tar.gz.part1`],
     sha256: '34c7e5f95874726de7fa4e1808e140083266facf00fe1dc3c391427d4538ea7f',
     bytes: 19257224
   },
   {
     kind: 'asr',
     name: '本地语音模型',
-    desc: '离线语音识别，在不联网时用；云端识别不受影响',
+    desc: '离线语音识别用的模型；下载后无需联网即可识别',
     file: 'sherpa-onnx-x-asr-<档位>-...-2026-06-05.tar.bz2（解开取 5 个运行文件）',
     installed: '约 172 MB',
     urls: [

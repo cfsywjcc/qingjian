@@ -21,3 +21,4 @@
 
 # ONNX Runtime 动态库由 scripts/fetch-ort.py 下载（13 MB，不入库）
 /third_party/onnxruntime/
+/wecode-cpp.db

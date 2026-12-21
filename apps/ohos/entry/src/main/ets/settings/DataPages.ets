@@ -944,7 +944,7 @@ export struct DataSettingsPage {
             }
           })
         }
-        SetFoot({ label: '备份包是 zip，内含校验清单，可用于完整性检查与恢复；云端密钥与剪贴板历史不进备份。' })
+        SetFoot({ label: '备份包是 zip，内含校验清单，可用于完整性检查与恢复；剪贴板历史不进备份。' })
 
         SetGroupTitle({ label: '恢复' })
         SetGroup() {
@@ -1026,6 +1026,9 @@ export struct AboutSettingsPage {
   /** 进开源许可页（SettingsNav 把栈操作传进来） */
   onOpenLicenses: () => void = (): void => {
   };
+  /** 进隐私政策页（SettingsNav 把栈操作传进来） */
+  onOpenPrivacy: () => void = (): void => {
+  };
 
   aboutToAppear(): void {
     try {
@@ -1089,7 +1092,7 @@ export struct AboutSettingsPage {
             Text('全部在本机')
               .fontSize(16)
               .fontColor($r('app.color.set_text'))
-            Text('打字、学习、统计都在设备上完成，不上传任何数据；联网功能只在你自己填了服务后才可用。')
+            Text('打字、学习、统计都在设备上完成，联网功能只用在下载资源。')
               .fontSize(13)
               .fontColor($r('app.color.set_sub'))
               .margin({ top: 4 })
@@ -1097,6 +1100,29 @@ export struct AboutSettingsPage {
           .alignItems(HorizontalAlign.Start)
           .width('100%')
           .padding(14)
+          Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 14, right: 14 })
+          Row({ space: 10 }) {
+            Column() {
+              Text('隐私政策')
+                .fontSize(16)
+                .fontColor($r('app.color.set_text'))
+              Text('青简RQ 如何处理你的信息。')
+                .fontSize(13)
+                .fontColor($r('app.color.set_sub'))
+                .margin({ top: 4 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text('›')
+              .fontSize(18)
+              .fontColor($r('app.color.set_faint'))
+          }
+          .width('100%')
+          .padding(14)
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.onOpenPrivacy();
+          })
           Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 14, right: 14 })
           Row({ space: 10 }) {
             Column() {

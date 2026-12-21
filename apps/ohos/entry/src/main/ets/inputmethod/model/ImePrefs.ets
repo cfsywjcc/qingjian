@@ -9,7 +9,7 @@
 import { preferences } from '@kit.ArkData';
 import { Context } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { ImeState } from './ImeState';
+import { ALL_TOOLS, ImeState, ToolDef } from './ImeState';
 import { DeviceKind } from './DeviceKind';
 import { InputOptionsJson, TransferSettingsJson } from './SettingsJson';
 
@@ -129,8 +129,9 @@ export class ImePrefs {
     // 九宫格靠左 / 靠右（宽屏留白的一侧双击切换；默认靠左）
     AppStorage.setOrCreate(ImeState.NINE_SIDE, ImePrefs.nineSide());
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, ImePrefs.candidateScale());
-    // 老版本保存的工具栏没有安全粘贴：升级后补到最前面，其余顺序不动
-    const savedTools = ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS);
+    // 老版本保存的工具栏没有安全粘贴：升级后补到最前面，其余顺序不动；
+    // 同时滤掉已删除的工具（如旧版的「翻译」），避免工具栏留下点不动的空格
+    const savedTools = ImePrefs.filterTools(ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS));
     if (savedTools.indexOf('safepaste') < 0) {
       savedTools.unshift('safepaste');
     }
@@ -403,13 +404,20 @@ export class ImePrefs {
     ImePrefs.setString('floatPos', JSON.stringify([Math.round(x), Math.round(y)]));
   }
 
+  /** 过滤掉已删除的工具 id（如旧版的「翻译」），避免工具栏留下点不动的空位 */
+  private static filterTools(list: string[]): string[] {
+    const valid: string[] = ALL_TOOLS.map((t: ToolDef): string => t.id);
+    return list.filter((id: string): boolean => valid.indexOf(id) >= 0);
+  }
+
   public static tools(): string[] {
-    return ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS);
+    return ImePrefs.filterTools(ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS));
   }
 
   public static setTools(tools: string[]): void {
-    ImePrefs.setStringArray('tools', tools);
-    AppStorage.setOrCreate<string[]>(ImeState.TOOLS, tools);
+    const valid = ImePrefs.filterTools(tools);
+    ImePrefs.setStringArray('tools', valid);
+    AppStorage.setOrCreate<string[]>(ImeState.TOOLS, valid);
   }
 
   public static learningLanguage(): string {
@@ -526,48 +534,14 @@ export class ImePrefs {
     return ImePrefs.getBool(storedKey, fallback);
   }
 
-  // ---------- 云端与语音（密钥在 Asset Store Kit，这里只放非密钥部分） ----------
+  // ---------- 语音识别（仅本地离线模型） ----------
 
-  /** 云端配置的明面部分（base_url / model / 云联想开关 / 释义兜底开关） */
-  public static cloudBaseUrl(): string {
-    return ImePrefs.getString('cloudBaseUrl', '');
-  }
-
-  public static cloudModel(): string {
-    return ImePrefs.getString('cloudModel', '');
-  }
-
-  public static cloudPredict(): boolean {
-    return ImePrefs.getBool('cloudPredict', false);
-  }
-
-  public static glossFill(): boolean {
-    return ImePrefs.getBool('glossFill', false);
-  }
-
-  public static setCloudConfig(baseUrl: string, model: string, predict: boolean,
-    glossFill: boolean): void {
-    ImePrefs.setString('cloudBaseUrl', baseUrl);
-    ImePrefs.setString('cloudModel', model);
-    ImePrefs.setBool('cloudPredict', predict);
-    ImePrefs.setBool('glossFill', glossFill);
-  }
-
-  /** 语音配置的明面部分（provider / resource_id） */
+  /** 语音识别方式：'' 未启用 / local 本地离线 */
   public static voiceProvider(): string {
     return ImePrefs.getString('voiceProvider', '');
   }
 
-  public static voiceResourceId(): string {
-    return ImePrefs.getString('voiceResourceId', '');
-  }
-
-  public static setVoiceConfig(provider: string, resourceId: string): void {
-    ImePrefs.setString('voiceProvider', provider);
-    ImePrefs.setString('voiceResourceId', resourceId);
-  }
-
-  /** 只改识别方式（保留密钥与资源 ID）；本地模型装好后自动写 local */
+  /** 改识别方式；本地模型装好后自动写 local */
   public static setVoiceProvider(provider: string): void {
     ImePrefs.setString('voiceProvider', provider);
   }
@@ -599,15 +573,6 @@ export class ImePrefs {
     ImePrefs.setString('voiceLocalDir', dir);
   }
 
-  /** Wi-Fi 下才用云端 */
-  public static cloudWifiOnly(): boolean {
-    return ImePrefs.getBool('cloudWifiOnly', false);
-  }
-
-  public static setCloudWifiOnly(on: boolean): void {
-    ImePrefs.setBool('cloudWifiOnly', on);
-  }
-
   // ---------- 桌面常驻状态栏位置（px，拖动后落盘） ----------
 
   /** 读回状态栏上次位置；没存过返回 null（调用方给默认落点） */
@@ -629,6 +594,17 @@ export class ImePrefs {
 
   public static setStatusBarPos(x: number, y: number): void {
     ImePrefs.setString('statusBarPos', JSON.stringify([Math.round(x), Math.round(y)]));
+  }
+
+  // ---------- 隐私政策同意（主应用首次启动与输入法扩展共用同一份 prefs） ----------
+
+  /** 是否已同意隐私政策；没同意前主应用不进主界面、扩展在共享 prefs 可用时提示先同意 */
+  public static privacyAgreed(): boolean {
+    return ImePrefs.getBool('privacyAgreed', false);
+  }
+
+  public static setPrivacyAgreed(agreed: boolean): void {
+    ImePrefs.setBool('privacyAgreed', agreed);
   }
 
   // ---------- 共享目录中转：设置快照 ----------
@@ -670,18 +646,11 @@ export class ImePrefs {
       physKeys: ImePrefs.physKeys(),
       clipboardLimit: ImePrefs.clipboardLimit(),
       verboseLog: ImePrefs.getBool('verboseLog', false),
-      cloudBaseUrl: ImePrefs.cloudBaseUrl(),
-      cloudModel: ImePrefs.cloudModel(),
-      cloudPredict: ImePrefs.cloudPredict(),
-      glossFill: ImePrefs.glossFill(),
-      cloudWifiOnly: ImePrefs.cloudWifiOnly(),
       voiceProvider: ImePrefs.voiceProvider(),
-      voiceResourceId: ImePrefs.voiceResourceId(),
       voiceLocalTier: ImePrefs.voiceLocalTier(),
       voiceLocalReady: ImePrefs.voiceLocalReady(),
       voiceLocalDir: ImePrefs.voiceLocalDir(),
-      tools: ImePrefs.tools(),
-      contactsOn: ImePrefs.getBool('contactsOn', false)
+      tools: ImePrefs.tools()
     };
     return snapshot;
   }
@@ -804,26 +773,9 @@ export class ImePrefs {
       if (s.verboseLog !== undefined) {
         ImePrefs.setBool('verboseLog', s.verboseLog);
       }
-      if (s.cloudBaseUrl !== undefined) {
-        ImePrefs.setString('cloudBaseUrl', s.cloudBaseUrl);
-      }
-      if (s.cloudModel !== undefined) {
-        ImePrefs.setString('cloudModel', s.cloudModel);
-      }
-      if (s.cloudPredict !== undefined) {
-        ImePrefs.setBool('cloudPredict', s.cloudPredict);
-      }
-      if (s.glossFill !== undefined) {
-        ImePrefs.setBool('glossFill', s.glossFill);
-      }
-      if (s.cloudWifiOnly !== undefined) {
-        ImePrefs.setCloudWifiOnly(s.cloudWifiOnly);
-      }
       if (s.voiceProvider !== undefined) {
-        ImePrefs.setString('voiceProvider', s.voiceProvider);
-      }
-      if (s.voiceResourceId !== undefined) {
-        ImePrefs.setString('voiceResourceId', s.voiceResourceId);
+        // 旧版可能传来 volcengine：云端识别已下线，只保留 local / 空
+        ImePrefs.setString('voiceProvider', s.voiceProvider === 'local' ? 'local' : '');
       }
       if (s.voiceLocalTier !== undefined) {
         ImePrefs.setVoiceLocalTier(s.voiceLocalTier);
@@ -836,9 +788,6 @@ export class ImePrefs {
       }
       if (s.tools !== undefined) {
         ImePrefs.setTools(s.tools);
-      }
-      if (s.contactsOn !== undefined) {
-        ImePrefs.setOptionFlag('contactsOn', s.contactsOn);
       }
     } finally {
       ImePrefs.applyingRemote = prev;

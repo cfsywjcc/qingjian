@@ -4,6 +4,7 @@
  * （符号 / 候选展开 / 表情 / 剪贴板 / 输入方式 / 功能 / 定制工具栏 / 键盘高度）。
  * 状态全部在 AppStorage，这里只按取到的模式决定挂哪个子组件。
  */
+import { bundleManager, common, Want } from '@kit.AbilityKit';
 import { TopBar } from '../components/TopBar';
 import { CandidateBar } from '../components/CandidateBar';
 import { QwertyKeyboard } from '../components/QwertyKeyboard';
@@ -22,7 +23,6 @@ import { ToolbarTune } from '../components/ToolbarTune';
 import { ResizeOverlay } from '../components/ResizeOverlay';
 import { NoticeBar } from '../components/NoticeBar';
 import { SettingsPanel } from '../components/SettingsPanel';
-import { TranslateBar } from '../components/TranslateBar';
 import { VoicePanel } from '../components/VoicePanel';
 import { VoiceHoldOverlay } from '../components/VoiceHoldOverlay';
 import { OhosBottomBar } from '../components/OhosBottomBar';
@@ -59,6 +59,8 @@ struct ImePanel {
   @StorageProp(ImeState.EDIT_FIELD) editField: string = ImeState.EDIT_FIELD_TEXT;
   /** 长按空格临时语音层（按住期间显示，盖住键区不挡工具栏） */
   @StorageProp(ImeState.VOICE_HOLD_ACTIVE) voiceHoldActive: boolean = false;
+  /** 是否可以使用输入法（主应用已同意隐私政策，或共享 prefs 不可用无法判定） */
+  @StorageProp(ImeState.PRIVACY_OK) privacyOk: boolean = true;
 
   /** 是否桌面候选窗形态：物理键盘连着、且用户没临时切到软键盘 */
   private isDesktopView(): boolean {
@@ -75,15 +77,13 @@ struct ImePanel {
     ImeSession.init();
   }
 
-  /** 键盘形态（含提示条、翻译条与高度调节）才画工具栏区与字母键 */
+  /** 键盘形态（含提示条与高度调节）才画工具栏区与字母键 */
   private isKeyboardMode(): boolean {
     return this.mode === ImeState.MODE_QWERTY
       || this.mode === ImeState.MODE_NINE || this.mode === ImeState.MODE_NUMBER
       || this.mode === ImeState.MODE_SYMBOL_PAD
       || this.mode === ImeState.MODE_RESIZE
-      || this.mode === ImeState.MODE_VOICE_NOTICE
-      || this.mode === ImeState.MODE_TRANSLATE_NOTICE
-      || this.mode === ImeState.MODE_TRANSLATE;
+      || this.mode === ImeState.MODE_VOICE_NOTICE;
   }
 
   /** 输入码字段只收字母：键盘换英文全键盘（九宫格 / 注音打不出字母），同安卓 lettersOnly */
@@ -96,7 +96,59 @@ struct ImePanel {
     return this.ohosFit;
   }
 
+  /** 未同意隐私政策时的提示（共享 prefs 可用时才拦截，降级环境不拦以免键盘不可用） */
+  @Builder
+  privacyGate() {
+    Column({ space: 14 }) {
+      Text('青简RQ')
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.set_text'))
+      Text('使用青简RQ 输入法前，请先打开「青简RQ」应用，阅读并同意《青简RQ隐私政策》。')
+        .fontSize(15)
+        .fontColor($r('app.color.set_sub'))
+        .lineHeight(22)
+        .textAlign(TextAlign.Center)
+      Button('打开青简RQ')
+        .height(44)
+        .padding({ left: 22, right: 22 })
+        .fontSize(16)
+        .fontColor($r('app.color.set_on_brand'))
+        .backgroundColor($r('app.color.set_brand'))
+        .onClick((): void => {
+          this.openMainApp();
+        })
+      Text('不同意隐私政策时，可在系统设置中切换回其他输入法。')
+        .fontSize(12)
+        .fontColor($r('app.color.set_faint'))
+        .textAlign(TextAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 24, right: 24 })
+    .backgroundColor($r('app.color.set_bg'))
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /** 拉起主应用阅读并同意隐私政策（扩展里 startAbility 失败时用户可手动打开） */
+  private openMainApp(): void {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      const want: Want = { bundleName: info.name, abilityName: 'EntryAbility' };
+      ctx.startAbility(want).catch((): void => {
+      });
+    } catch (err) {
+      // 启动失败时提示文字已说明可手动打开主应用
+    }
+  }
+
   build() {
+    Stack() {
+      if (!this.privacyOk) {
+        this.privacyGate()
+      } else {
     Column() {
       // 悬浮编辑框（EDIT_OPEN）：浮在整块键盘页面最上方（下面才是候选条 / 工具栏 / 各覆盖面板），
       // 同安卓 InputPanel.showEditor 把编辑条加到 root 第 0 位；底下的键盘与面板照常
@@ -129,11 +181,9 @@ struct ImePanel {
           FloatBar()
         }
 
-        // 顶区：提示条 > 翻译条 > 候选条 > 工具栏
-        if (this.mode === ImeState.MODE_VOICE_NOTICE || this.mode === ImeState.MODE_TRANSLATE_NOTICE) {
+        // 顶区：提示条 > 候选条 > 工具栏
+        if (this.mode === ImeState.MODE_VOICE_NOTICE) {
           NoticeBar()
-        } else if (this.mode === ImeState.MODE_TRANSLATE) {
-          TranslateBar()
         } else if (this.hasComposition || this.hasCandidates) {
           // 候选条也罩住上屏后的联想词：词刚上屏时组句已结束（HAS_COMPOSITION false），
           // 但引擎在帧候选里接着给了联想词——之前只看 HAS_COMPOSITION，
@@ -226,5 +276,9 @@ struct ImePanel {
       // 新值单位是 vp（onAreaChange 的 width/height 已是 vp）
       PanelController.reportUiArea(Number(newValue.width), Number(newValue.height));
     })
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }

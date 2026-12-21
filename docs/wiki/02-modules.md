@@ -43,7 +43,7 @@
 |---|---|
 | `entryability/EntryAbility.ets` | 主应用生命周期：初始化 `ImeSession`/`ImePrefs`/`ImeShare`，加载 `pages/Index` |
 | `inputmethod/InputMethodService.ets` | 输入法扩展入口：`ImeSession.init`、`ImePrefs.init`、`KeyFeedback.init`、`PanelController.onCreate`、`DataBootstrap.unpack`、`ImeShare.init` → `ImeEngine.start` → `ImeDataSync.sync` → `ImeSession.syncEngine` |
-| `inputmethod/model/` | `ImeEngine`（NAPI 封装）、`ImeSession`（按键动作与同步）、`PanelController`（框架粘合）、`ImePrefs`（设置落盘）、`ImeState`（状态键）、`ImeShare`（共享目录路径）、`ImeDataSync`（扩展侧导入/通讯录/中转）、`ImeTransfer`（主应用↔扩展文件中转协议）、`PanelStores`（剪贴板/常用语）、`SecretStore`、`Recorder`、`SettingsJson`、`Native` 等 |
+| `inputmethod/model/` | `ImeEngine`（NAPI 封装）、`ImeSession`（按键动作与同步）、`PanelController`（框架粘合）、`ImePrefs`（设置落盘）、`ImeState`（状态键）、`ImeShare`（共享目录路径）、`ImeDataSync`（扩展侧导入/中转）、`ImeTransfer`（主应用↔扩展文件中转协议）、`PanelStores`（剪贴板/常用语）、`Recorder`、`SettingsJson`、`Native` 等 |
 | `inputmethod/components/` | 键盘、候选条、各类面板（符号/表情/剪贴板/常用语/输入方式/功能/语音/手写）、设置面板 `SettingsPanel`、桌面模式等 |
 | `inputmethod/pages/Index.ets` | 单入口页按 `ImeState.MODE` 组合子组件（输入法界面） |
 | `pages/Index.ets` | 主应用三 tab（首页/生词本/设置）+ 二级页导航 |

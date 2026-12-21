@@ -1,11 +1,10 @@
 /**
- * A6 词库页（harmony-ui.md）：领域词库开关（条数从内核读）→ 导入的词库（列表 + 导入 + 删除）
- * → 通讯录（开关 + 隐私说明）。导入与通讯录只在主应用里可用（输入法扩展受安全模式管控，
- * 拿不到文件选择器与通讯录）；扩展侧经共享沙箱接收（ImeShare），下次唤起生效。
+ * A6 词库页（harmony-ui.md）：领域词库开关（条数从内核读）→ 导入的词库（列表 + 导入 + 删除）。
+ * 导入只在主应用里可用（输入法扩展受安全模式管控，拿不到文件选择器）；
+ * 扩展侧经共享沙箱接收（ImeShare），下次唤起生效。
  * 词库列表与导入 / 删除都走内核 `dictionaries` 出口（TSV / Rime / 只有词的表都转 .qj）。
  */
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { contact } from '@kit.ContactsKit';
 import { Context } from '@kit.AbilityKit';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
@@ -14,15 +13,6 @@ import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { DictRequestJson, TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
-
-/** ContactPicker 选回的联系人（只用 fullName） */
-interface PickedContact {
-  name?: PickedName;
-}
-
-interface PickedName {
-  fullName?: string;
-}
 
 interface DictEntry {
   id: string;
@@ -39,11 +29,10 @@ interface DictPage {
 
 @Component
 export struct DictSettingsPage {
-  /** 是否在主应用里（扩展里隐藏导入与通讯录：受安全模式管控） */
+  /** 是否在主应用里（扩展里隐藏导入：受安全模式管控） */
   allowImport: boolean = true;
   @State page: DictPage | null = null;
   @State enabledDomains: string[] = [];
-  @State contactsOn: boolean = false;
   @State toast: string = '';
   private context: Context | undefined = undefined;
 
@@ -53,7 +42,6 @@ export struct DictSettingsPage {
       ImeTransfer.hydrateSettings();
     }
     this.enabledDomains = ImePrefs.domains();
-    this.contactsOn = ImePrefs.optionFlag('contactsOn', false);
     this.reload();
   }
 
@@ -86,14 +74,28 @@ export struct DictSettingsPage {
     ImeSession.applyOptions();
   }
 
+  private showToast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (err) {
+      // 页面没挂好时忽略
+    }
+  }
+
   /** 导入：文件选择器选 TSV / Rime / .qj → 拷进共享沙箱 incoming/，扩展下次启动导入 */
   private async importDict(): Promise<void> {
     if (this.context === undefined) {
       return;
     }
+    if (!ImeShare.isUsable()) {
+      this.toast = '共享沙箱不可用，暂时无法导入词库';
+      this.showToast(this.toast);
+      return;
+    }
     const incoming = ImeShare.incomingDir(this.context);
     if (incoming === '') {
-      this.toast = '共享沙箱还没批下来（AGC「输入法应用内数据共享」），暂不能从主应用导入';
+      this.toast = '共享沙箱不可用，暂时无法导入词库';
+      this.showToast(this.toast);
       return;
     }
     try {
@@ -149,60 +151,6 @@ export struct DictSettingsPage {
     const cmd: TransferCommandJson = { id: Date.now(), op: 'removeDict', target: id };
     const ok = ImeTransfer.sendCommand(cmd);
     this.toast = ok ? '已请求删除，唤起输入法后生效' : '共享目录不可用，无法删除';
-  }
-
-  /** 把联系人名字写进共享目录 contacts.json（扩展启动时读取） */
-  private writeContacts(names: string[]): boolean {
-    const path = ImeShare.contactsPath(this.context);
-    if (path === '') {
-      return false;
-    }
-    try {
-      const file = fileIo.openSync(path,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(file.fd, JSON.stringify(names));
-      fileIo.closeSync(file);
-      return true;
-    } catch (err) {
-      return false;
-    }
-  }
-
-  /** 通讯录：ContactPicker 选人，写进共享目录，扩展启动 / 同步时读进来 */
-  private async pickContacts(on: boolean): Promise<void> {
-    this.contactsOn = on;
-    ImePrefs.setOptionFlag('contactsOn', on);
-    if (!on) {
-      this.writeContacts([]);
-      return;
-    }
-    if (this.context === undefined || ImeShare.contactsPath(this.context) === '') {
-      this.toast = '共享沙箱还没批下来，通讯录暂不可用';
-      this.contactsOn = false;
-      ImePrefs.setOptionFlag('contactsOn', false);
-      return;
-    }
-    try {
-      const result = await contact.selectContacts({
-        isMultiSelect: true
-      }) as Array<PickedContact>;
-      const names: string[] = [];
-      for (const item of result) {
-        const fullName = item.name?.fullName;
-        if (fullName !== undefined && fullName.length > 0) {
-          names.push(fullName);
-        }
-      }
-      if (!this.writeContacts(names)) {
-        this.toast = '通讯录写入共享目录失败';
-        return;
-      }
-      this.toast = `已选 ${names.length} 位联系人，下次唤起输入法时生效`;
-    } catch (err) {
-      this.toast = '没选联系人';
-      this.contactsOn = false;
-      ImePrefs.setOptionFlag('contactsOn', false);
-    }
   }
 
   build() {
@@ -296,21 +244,6 @@ export struct DictSettingsPage {
         if (this.toast.length > 0) {
           SetFoot({ label: this.toast })
         }
-
-        SetGroupTitle({ label: '通讯录' })
-        SetGroup() {
-          SetSwitchRow({
-            title: '上屏名字后补电话邮箱',
-            desc: '选中的联系人名字会进候选',
-            on: this.contactsOn,
-            index: 0,
-            total: 1,
-            onChange: (on: boolean): void => {
-              this.pickContacts(on);
-            }
-          })
-        }
-        SetFoot({ label: '联系人只在本机使用，不上网。选择在主应用里完成；输入法读到几个算几个。' })
 
         Column().height(24)
       }

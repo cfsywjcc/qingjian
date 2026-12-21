@@ -5,7 +5,7 @@
     tools/release/dicts-fetch.py --verify   # 不联网，只核对缓存的 .qjz 与 data/generated/ 里解开的 .qj
     tools/release/dicts-fetch.py --update   # 按词库仓库 index.json 的 bundled 重写 dicts.lock（换随包词库或版本时用）
 
-Gitee 与 GitHub 两边同时请求，先回来的用（mirror.py）。
+GitHub 与 Gitee 两边同时请求，先回来的用（mirror.py）；GitHub 排前面作主源，Gitee 只作备用（容易被封）。
 锁文件一行一本：`<标签> = <.qjz 的 SHA-256> <装成的文件>`，文件相对 data/generated/，壳按这个名字找。
 data-fetch.sh 最后会调它，CI 与各平台打包脚本都不用另外跑。
 """
@@ -25,12 +25,12 @@ LOCK = ROOT / "tools/release/dicts.lock"
 CACHE = ROOT / "target/release-data/dicts"
 GENERATED = ROOT / "data/generated"
 RELEASE_HOSTS = (
-    "https://gitee.com/qingjian-team/qingjian-dicts/releases/download",
     "https://github.com/qingjian-team/qingjian-dicts/releases/download",
+    "https://gitee.com/qingjian-team/qingjian-dicts/releases/download",
 )
 RAW_HOSTS = (
-    "https://gitee.com/qingjian-team/qingjian-dicts/raw/main",
     "https://raw.githubusercontent.com/qingjian-team/qingjian-dicts/main",
+    "https://gitee.com/qingjian-team/qingjian-dicts/raw/main",
 )
 # 壳认得的 .qj 格式版本；词库仓库升了格式要先改壳再改这里
 QJ_FORMAT = 1

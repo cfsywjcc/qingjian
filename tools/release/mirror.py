@@ -1,4 +1,5 @@
-"""dicts-fetch.py 与 models-fetch.py 共用的下载：Gitee 与 GitHub 上的附件一模一样，几个地址同时请求，先回来的用；断了或核对不上再换下一边。"""
+"""dicts-fetch.py 与 models-fetch.py 共用的下载：GitHub 与 Gitee 上的附件一模一样，几个地址同时请求，先回来的用；断了或核对不上再换下一边。
+GitHub 为主源排在前面，Gitee 只作备用（Gitee 仓库容易被封，不能当首先链接）。"""
 
 from __future__ import annotations
 

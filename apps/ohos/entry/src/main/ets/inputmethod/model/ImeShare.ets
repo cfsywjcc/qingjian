@@ -1,13 +1,13 @@
 /**
  * 主应用与输入法扩展之间经共享沙箱（dataGroupIds）传数据（M5）：
- * 词库导入（主应用选文件拷进 incoming/，扩展下次启动导入）、通讯录（主应用选人写
- * contacts.json，扩展 inputStart 读进来）。共享沙箱没批下来（getGroupDir 拒绝）时
- * 一切降级：导入与通讯录在设置页提示不可用，输入法照常用。
+ * 词库导入（主应用选文件拷进 incoming/，扩展下次启动导入）。共享沙箱没批下来
+ * （getGroupDir 拒绝）时一切降级：导入在设置页提示不可用，输入法照常用。
  *
  * `getGroupDir` 是异步接口，而各处都要同步拿路径：进程里在 onCreate 先 initAsync 探测一次，
  * 之后 `groupDir()` 读缓存；没探测或探测失败都是 ''（按没共享沙箱处理）。
  */
 import { Context } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
 
 /** 与 module.json5 的 dataGroupIds、签名 profile 的 data-group-ids 一致 */
 const DATA_GROUP_ID = 'qingjian';
@@ -16,20 +16,46 @@ export class ImeShare {
   private static dir: string = '';
   private static workRoot: string = '';
 
-  /** onCreate 里调一次（异步探测共享沙箱） */
+  /** onCreate 里调一次（异步探测共享沙箱）：拿到目录后再试写一次探针，确认真的可读写 */
   public static async init(context: Context): Promise<void> {
     ImeShare.workRoot = context.filesDir;
+    ImeShare.dir = '';
     try {
       const dir = await context.getGroupDir(DATA_GROUP_ID);
-      ImeShare.dir = dir === undefined || dir === null ? '' : dir;
+      if (dir !== undefined && dir !== null && dir.length > 0 && ImeShare.probe(dir)) {
+        ImeShare.dir = dir;
+      }
     } catch (err) {
       ImeShare.dir = '';
     }
   }
 
-  /** 共享沙箱目录；没批下来（或还没探测）是 '' */
+  /** 试写一次探针文件，确认共享目录不是只返回了路径却写不进去 */
+  private static probe(dir: string): boolean {
+    const path = `${dir}/.qingjian_probe`;
+    try {
+      const file = fileIo.openSync(path,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(file.fd, 'ok');
+      } finally {
+        fileIo.closeSync(file);
+      }
+      fileIo.unlinkSync(path);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** 共享沙箱目录；没批下来、探测失败或还没探测都是 '' */
   public static groupDir(context?: Context): string {
     return ImeShare.dir;
+  }
+
+  /** 共享沙箱是否可用：主应用下载资源、导入词库前都要先过这一关 */
+  public static isUsable(): boolean {
+    return ImeShare.dir !== '';
   }
 
   /** 跨进程状态文件目录（只放配置/状态小文件，模型文件仍留在各自沙箱）：共享沙箱可用时用它，否则退回 fallback */
@@ -47,12 +73,6 @@ export class ImeShare {
   public static manifestPath(context?: Context): string {
     const dir = ImeShare.dir;
     return dir === '' ? '' : `${dir}/manifest.json`;
-  }
-
-  /** 通讯录文件（主应用写，扩展读） */
-  public static contactsPath(context?: Context): string {
-    const dir = ImeShare.dir;
-    return dir === '' ? '' : `${dir}/contacts.json`;
   }
 
   /** 主应用写给扩展的请求（设置补丁 + 命令队列） */

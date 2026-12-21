@@ -29,7 +29,7 @@ apps/ohos/
 | 入口 | `entryability/EntryAbility.ets` | `inputmethod/InputMethodService.ets` |
 | 页面 | `pages/Index.ets`（首页/生词本/设置） | `inputmethod/pages/Index.ets` + 键盘/面板 |
 | 引擎 | 无（`ImeEngine.handle = 0`） | `ImeEngine.start(dataDir, userDir)` |
-| 职责 | UI、文件选择/通讯录/导出目标选择、设置展示与请求 | 输入法会话、引擎装配、学习/统计/生词本/词库/剪贴板真实读写、模型安装 |
+| 职责 | UI、文件选择/导出目标选择、设置展示与请求 | 输入法会话、引擎装配、学习/统计/生词本/词库/剪贴板真实读写、模型安装 |
 
 ## Rust NAPI 出口
 
@@ -44,7 +44,6 @@ apps/ohos/
 - 共享目录来自 `context.getGroupDir('qingjian')`（`ImeShare.init` 异步探测；未批下来时 `groupDir()` 为空，相关功能提示不可用并降级）。
 - 文件布局（均在共享目录下）：
   - `incoming/`：主应用写入待导入词库文件，扩展启动时逐个导入并删除。
-  - `contacts.json`：主应用写入联系人名字数组，扩展读取并交给引擎。
   - `manifest.json`：扩展写入最近一次导入结果（`last_message`、`time`）。
   - `main-to-ime.json`（`ImeShare.outboxPath`）：主应用写给扩展的请求，包含设置补丁 `settings` 与命令队列 `commands`。
   - `ime-to-main.json`（`ImeShare.inboxPath`）：扩展写给主应用的状态快照与命令结果，包含设置快照、引擎状态、统计/生词本/词库数据、剪贴板条数、导出结果等。
@@ -59,15 +58,14 @@ apps/ohos/
 
 ## 设置功能对照（扩展已实现 → 主应用）
 
-主应用设置页布局参考 Android `SettingsPage`：状态卡 + 分组（打字 / 学语言 / 剪贴板 / 联网服务 / 其他）。设置项功能以输入法扩展已实现的能力为准：
+主应用设置页布局参考 Android `SettingsPage`：状态卡 + 分组（打字 / 学语言 / 剪贴板 / 其他）；鸿蒙壳已下线云端大模型与云端翻译，不再有「联网服务」分组，语音识别并入「打字」组（Rust 内核的云联想 / 翻译出口仍保留，仅壳不再接入）。设置项功能以输入法扩展已实现的能力为准：
 
 | 分组 | 主应用入口 | 对应扩展/共享组件 |
 |---|---|---|
 | 状态卡 | 当前输入法检测、已启用/未启用、切换/去设置按钮 | 系统 `inputMethod` API；`InputMethodListDialog` / 系统输入法设置 |
-| 打字 | 输入、键盘、外观、词库、手写 | `InputSettings`、`KeyboardSettings`、`AppearanceSettings`、`DictSettings`、`HandwritingSettings` |
+| 打字 | 输入、键盘、外观、词库、手写、语音识别 | `InputSettings`、`KeyboardSettings`、`AppearanceSettings`、`DictSettings`、`HandwritingSettings`、`VoicePage`（`NetworkSettings`，仅本地离线模型） |
 | 学语言 | 学习语言（单选弹窗） | `ImePrefs.learningLanguage`，与 `InputSettings` 同源 |
 | 剪贴板 | 剪贴板（条数档位、清空历史） | `ImePrefs.clipboardLimit` + `ImeTransfer` 清空命令（扩展执行） |
-| 联网服务 | 云端大模型、语音识别 | `NetworkSettings`（`CloudPage` / `VoicePage`、`SecretStore`） |
 | 其他 | 数据（导出/清空学习数据/详细日志/打包日志）、关于 | `DataSettingsPage` / `AboutSettingsPage`；数据操作经 `ImeTransfer` 请求扩展执行 |
 | 首页 | 输入统计、生词本 | 主应用读取扩展写出的 `ime-to-main.json` 快照（扩展进程在时也经中转） |
 

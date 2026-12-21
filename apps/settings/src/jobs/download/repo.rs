@@ -1,4 +1,5 @@
-//! 从哪个仓库下：模型仓库还是词库仓库。两个仓库在 Gitee 与 GitHub 上各一份，附件一模一样。
+//! 从哪个仓库下：模型仓库还是词库仓库。两个仓库在 GitHub 与 Gitee 上各一份，附件一模一样；
+//! GitHub 为主源，Gitee 只作最后备用（Gitee 仓库容易被封，不能当首先链接）。
 
 /// 设了它就只从这个地址下（本机起个静态文件服务测下载用）：Release 附件是 `<地址>/<标签>/<文件>`，仓库里的文件是 `<地址>/<路径>`。
 const MIRROR_ENV: &str = "QINGJIAN_DOWNLOAD_MIRROR";
@@ -17,15 +18,16 @@ impl Repo {
         }
     }
 
-    /// Release 附件的地址前缀，后面接 `/<标签>/<文件>`。大陆多半 Gitee 快、海外多半 GitHub 快，两边同时取清单，先回来的先用。
+    /// Release 附件的地址前缀，后面接 `/<标签>/<文件>`。GitHub 在前（主源），Gitee 在后（备用）；
+    /// 两边同时取清单，先回来的先用，先回来的那边也排在分块下载前面。
     pub fn release_hosts(self) -> Vec<String> {
         if let Some(mirror) = mirror() {
             return vec![mirror];
         }
         let name = self.name();
         vec![
-            format!("https://gitee.com/qingjian-team/{name}/releases/download"),
             format!("https://github.com/qingjian-team/{name}/releases/download"),
+            format!("https://gitee.com/qingjian-team/{name}/releases/download"),
         ]
     }
 
@@ -36,8 +38,8 @@ impl Repo {
         }
         let name = self.name();
         vec![
-            format!("https://gitee.com/qingjian-team/{name}/raw/main"),
             format!("https://raw.githubusercontent.com/qingjian-team/{name}/main"),
+            format!("https://gitee.com/qingjian-team/{name}/raw/main"),
         ]
     }
 }

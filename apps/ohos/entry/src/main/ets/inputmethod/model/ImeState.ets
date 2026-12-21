@@ -65,7 +65,6 @@ export const ALL_TOOLS: ToolDef[] = [
   new ToolDef('handwrite', '手写'),
   new ToolDef('symbol', '符号'),
   new ToolDef('clipboard', '剪贴板'),
-  new ToolDef('translate', '翻译'),
   new ToolDef('resize', '键盘高度'),
   // 悬浮键盘：面板切成可拖动的悬浮窗，再点一次回固定键盘
   new ToolDef('float', '悬浮')
@@ -99,9 +98,6 @@ export function toolIcon(id: string): Resource {
   if (id === 'clipboard') {
     return $r('sys.symbol.doc_text_on_doc_text');
   }
-  if (id === 'translate') {
-    return $r('sys.symbol.translate');
-  }
   if (id === 'resize') {
     return $r('sys.symbol.arrow_up_and_down_square_portrait');
   }
@@ -126,6 +122,8 @@ export class ImeState {
   public static readonly PHYS_KB: string = 'imePhysKb';
   /** 桌面形态下常驻悬浮状态栏（独立 STATUS_BAR 面板）：中英 / 标点 / 方案 / 键盘，可拖动 */
   public static readonly STATUS_BAR: string = 'imeStatusBar';
+  /** 是否可以使用输入法（已同意隐私政策，或共享 prefs 不可用无法判定时不拦） */
+  public static readonly PRIVACY_OK: string = 'imePrivacyOk';
   /** 用户从状态栏点「键盘」临时切到虚拟软键盘：一次性的，下次 inputStart 复位回桌面形态。
    *  Index 的桌面分支判 physKb && !softKbForced，物理键盘仍连着但本会话看软键盘；
    *  常驻状态栏也按它收起（syncStatusBar），软键盘真收起后清掉、状态栏重新出现 */
@@ -334,8 +332,6 @@ export class ImeState {
   public static readonly MODE_RESIZE: string = 'resize';
   /** 语音未配置提示条（不覆盖键盘） */
   public static readonly MODE_VOICE_NOTICE: string = 'voiceNotice';
-  /** 翻译未配置提示条（不覆盖键盘） */
-  public static readonly MODE_TRANSLATE_NOTICE: string = 'translateNotice';
   /** 手写输入（开源鸿蒙底栏右键进出，覆盖键盘；候选条保留） */
   public static readonly MODE_HANDWRITE: string = 'handwrite';
   /** 设置（键盘面板里的设置二级页，M5） */
@@ -348,8 +344,6 @@ export class ImeState {
   public static readonly VOICE_HOLD_CANCEL: string = 'imeVoiceHoldCancel';
   /** 临时语音层显示的实时识别文字 */
   public static readonly VOICE_HOLD_TEXT: string = 'imeVoiceHoldText';
-  /** 快捷翻译条（配好云端后，M6） */
-  public static readonly MODE_TRANSLATE: string = 'translateBar';
 
   /** 默认工具栏工具 */
   public static readonly DEFAULT_TOOLS: string[] =
@@ -383,6 +377,7 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
     // 桌面常驻状态栏缺省开（设置页可关）；只在 init 首轮落默认值，不冲用户改动
     AppStorage.setOrCreate(ImeState.STATUS_BAR, true);
+    AppStorage.setOrCreate(ImeState.PRIVACY_OK, true);
     AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
     AppStorage.setOrCreate(ImeState.ENTER_TYPE, 0);
     AppStorage.setOrCreate(ImeState.SYMBOL_LOCK, false);

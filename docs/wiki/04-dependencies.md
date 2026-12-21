@@ -55,5 +55,5 @@ qingjian-update ◄── 平台壳/设置
 - 原生侧：`libentry.so`（NAPI 桥）→ `libqingjian_ohos.so`（`qingjian-ohos`）；本地语音另加载 ONNX Runtime 动态库（仅 arm64-v8a，x86_64 模拟器回退）。
 - 进程/沙箱边界：
   - 主应用（`EntryAbility`）与输入法扩展（`InputMethodExtensionAbility`）各自沙箱；扩展的 `dataDir` 解包在 `filesDir/data`，学习数据目录为共享目录 `group/user`（不可用时退回扩展 `filesDir/user`）。
-  - 主应用与扩展之间只通过共享目录（`dataGroupId = qingjian`）传递文件：`incoming/`（词库导入）、`contacts.json`（通讯录）、`main-to-ime.json` / `ime-to-main.json`（设置、命令、状态快照）、`export/`（导出文件）、`state/`（跨进程状态小文件）。扩展负责执行引擎/数据操作；主应用只做文件中转与 UI。
+  - 主应用与扩展之间只通过共享目录（`dataGroupId = qingjian`）传递文件：`incoming/`（词库导入）、`main-to-ime.json` / `ime-to-main.json`（设置、命令、状态快照）、`export/`（导出文件）、`state/`（跨进程状态小文件）。扩展负责执行引擎/数据操作；主应用只做文件中转与 UI。
 - 构建依赖：DevEco Studio / hvigor、OHOS SDK、CMake 调用 `cargo build` 生成 `libqingjian_ohos.so`；改 Rust 共享 crate 后要确保重编（必要时清 `entry/.cxx/**/rust/`）。

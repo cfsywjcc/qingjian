@@ -402,14 +402,6 @@ export class Native {
     return native === undefined ? '' : (native.decodeSwipe(handle, JSON.stringify(input)) ?? '');
   }
 
-  /** 通讯录整份交进来，返回收进来的名字数；-1 是解不开 */
-  public static setContacts(handle: number, contacts: object, details: boolean): number {
-    if (native === undefined) {
-      return -1;
-    }
-    return native.setContacts(handle, JSON.stringify(contacts), details);
-  }
-
   /** 算式里按了这个键：回要交给 push 的字符码点，不是算式字符回 0 */
   public static expressionChar(codepoint: number): number {
     return native === undefined ? 0 : native.expressionChar(codepoint);
@@ -539,45 +531,7 @@ export class Native {
     return parseJson(native === undefined ? undefined : native.themes());
   }
 
-  // ---------- M6：云端与语音 ----------
-
-  /** 接上（settings 非空）或断开云端；返回接没接上 */
-  public static setCloud(handle: number, settings: object | null): boolean {
-    if (native === undefined) {
-      return false;
-    }
-    const json = settings === null ? undefined : JSON.stringify(settings);
-    return native.setCloud(handle, json) === true;
-  }
-
-  /** 开（settings 非空）或关释义兜底 */
-  public static setGlossFill(handle: number, settings: object | null): boolean {
-    if (native === undefined) {
-      return false;
-    }
-    const json = settings === null ? undefined : JSON.stringify(settings);
-    return native.setGlossFill(handle, json) === true;
-  }
-
-  /** 发一条翻译请求；没接云端或文字为空返回 false */
-  public static translate(handle: number, text: string): boolean {
-    return native !== undefined && native.translate(handle, text);
-  }
-
-  /** 取译文：null 是还没到，空串是模型没给出内容 */
-  public static pollTranslation(handle: number): string | null {
-    if (native === undefined) {
-      return null;
-    }
-    const text = native.pollTranslation(handle);
-    return text === undefined ? null : text;
-  }
-
-  public static cancelTranslation(handle: number): void {
-    if (native !== undefined) {
-      native.cancelTranslation(handle);
-    }
-  }
+  // ---------- M6：语音识别 ----------
 
   /** 浮动编辑框开着时关输入统计 */
   public static setMetered(handle: number, metered: boolean): void {
@@ -586,29 +540,11 @@ export class Native {
     }
   }
 
-  /** 测试连接（阻塞，后台线程调）：{ok, message} */
-  public static cloudTest(settings: object): object | null {
-    if (native === undefined) {
-      return null;
-    }
-    return parseJson(native.cloudTest(JSON.stringify(settings)));
-  }
-
-  /** 这段组句的光标前后文（云联想用），每段组句开头交一次 */
+  /** 这段组句的光标前后文，每段组句开头交一次 */
   public static setSurrounding(handle: number, before: string, after: string): void {
     if (native !== undefined) {
       native.setSurrounding(handle, before, after);
     }
-  }
-
-  /** 取回云联想结果：插进候选后的一帧；没有新结果为 null */
-  public static pollPrediction(handle: number): NativeFrame | null {
-    return native === undefined ? null : parseFrame(native.pollPrediction(handle));
-  }
-
-  /** 「青简翻译」用的句柄（轻量 Engine，只做翻译）；失败返回 0 */
-  public static createTranslation(dataDir: string, userDir: string, language: string): number {
-    return native === undefined ? 0 : native.createTranslation(dataDir, userDir, language);
   }
 
   /** 识别出的一段文字上屏 */
@@ -660,14 +596,6 @@ export class Native {
       const json = settings === null ? undefined : JSON.stringify(settings);
       native.setVoice(handle, json);
     }
-  }
-
-  /** 语音识别页的测试连接（阻塞，后台线程调）：{ok, message} */
-  public static voiceTest(settings: object): object | null {
-    if (native === undefined) {
-      return null;
-    }
-    return parseJson(native.voiceTest(JSON.stringify(settings)));
   }
 
   // ---------- M7：手写识别 ----------

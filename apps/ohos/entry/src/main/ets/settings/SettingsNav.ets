@@ -1,7 +1,7 @@
 /**
  * 设置二级页导航（应用与输入法面板共用）：一个返回 + 标题的顶栏和按 id 换页的栈。
  * 面板里（K16 功能面板的「键盘设置」tab 与「设置」按钮，两个入口进同一个页）与主应用
- * （A2 设置主页的行）都进这里；导入 / 通讯录等只有主应用能做的任务，在扩展里隐藏
+ * （A2 设置主页的行）都进这里；导入词库等只有主应用能做的任务，在扩展里隐藏
  * （allowImport=false）。面板侧根列表顶部带原「键盘设置」tab 的快捷开关（showRoot 时显示）。
  */
 import { AppearanceSettingsPage } from './AppearanceSettings';
@@ -9,11 +9,12 @@ import { AssetDownloadSettingsPage } from './AssetDownloadSettings';
 import { ClipboardSettingsPage } from './ClipboardSettings';
 import { AboutSettingsPage, DataSettingsPage, StatsSettingsPage } from './DataPages';
 import { DictSettingsPage } from './DictSettings';
-import { CloudPage, VoicePage } from './NetworkSettings';
+import { VoicePage } from './NetworkSettings';
 import { HandwritingSettingsPage } from './HandwritingSettings';
 import { InputSettingsPage } from './InputSettings';
 import { KeyboardSettingsPage } from './KeyboardSettings';
 import { LicensesPage } from './LicensesPage';
+import { PrivacyPolicyView } from './PrivacyPage';
 import { SetGroupTitle, SetHeader } from './SettingsUI';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
@@ -29,13 +30,13 @@ const TITLES: string[][] = [
   ['appearance', '外观'],
   ['dict', '词库'],
   ['clipboard', '剪贴板'],
-  ['cloud', '云端大模型'],
   ['voice', '语音识别'],
   ['assets', '资源下载'],
   ['stats', '输入统计'],
   ['data', '数据'],
   ['about', '关于'],
-  ['licenses', '开源许可']
+  ['licenses', '开源许可'],
+  ['privacy', '隐私政策']
 ];
 
 /** 面板根列表顶部的快捷开关（原功能面板「键盘设置」tab 的内容） */
@@ -50,7 +51,7 @@ const QUICK_TOGGLES: string[][] = [
 
 @Component
 export struct SettingsNav {
-  /** 只有主应用为 true（扩展里隐藏导入与通讯录） */
+  /** 只有主应用为 true（扩展里隐藏导入） */
   allowImport: boolean = true;
   /** 空栈时显示一级入口列表（键盘面板里的设置用） */
   showRoot: boolean = false;
@@ -81,14 +82,14 @@ export struct SettingsNav {
     return hit === undefined ? '设置' : hit[1];
   }
 
-  /** 面板里的一级入口：输入统计 / 云端大模型 / 语音识别 / 数据只在主应用里，扩展里不列 */
+  /** 面板里的一级入口：输入统计 / 语音识别 / 数据只在主应用里，扩展里不列 */
   private rootPages(): string[] {
     if (!this.allowImport) {
       return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard',
         'assets', 'about'];
     }
-    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard', 'stats',
-      'cloud', 'voice', 'assets', 'data', 'about'];
+    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard', 'voice',
+      'stats', 'assets', 'data', 'about'];
   }
 
   /** 快捷开关的当前值 */
@@ -228,8 +229,6 @@ export struct SettingsNav {
       DictSettingsPage({ allowImport: this.allowImport })
     } else if (this.topPage() === 'clipboard') {
       ClipboardSettingsPage()
-    } else if (this.topPage() === 'cloud') {
-      CloudPage()
     } else if (this.topPage() === 'voice') {
       VoicePage()
     } else if (this.topPage() === 'assets') {
@@ -239,11 +238,18 @@ export struct SettingsNav {
     } else if (this.topPage() === 'data') {
       DataSettingsPage()
     } else if (this.topPage() === 'about') {
-      AboutSettingsPage({ onOpenLicenses: (): void => {
-        this.stack.push('licenses');
-      } })
+      AboutSettingsPage({
+        onOpenLicenses: (): void => {
+          this.stack.push('licenses');
+        },
+        onOpenPrivacy: (): void => {
+          this.stack.push('privacy');
+        }
+      })
     } else if (this.topPage() === 'licenses') {
       LicensesPage()
+    } else if (this.topPage() === 'privacy') {
+      PrivacyPolicyView()
     }
   }
 
