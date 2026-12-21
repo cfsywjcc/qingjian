@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 LOCK = ROOT / "tools/release/models.lock"
 CACHE = ROOT / "target/release-data/models"
 RELEASE_HOSTS = (
+    "https://github.com/cfsywjcc/qingjian/releases/download",
+    "https://gitee.com/cgwlos/qingjian/releases/download",
     "https://github.com/qingjian-team/qingjian-models/releases/download",
     "https://gitee.com/qingjian-team/qingjian-models/releases/download",
 )

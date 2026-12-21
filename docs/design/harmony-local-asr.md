@@ -23,7 +23,7 @@
 
 ### 文件来源与校验
 
-480ms 主源 GitHub Release，备源 ModelScope（国内更快）；两处是同一个文件，SHA-256 一致。160ms 目前只有 GitHub Release 一个源（2026-12-20 查过 ModelScope、HuggingFace、Gitee，均无镜像）。
+480ms 主源 GitHub Release，备源 ModelScope（国内更快）；两处是同一个文件，SHA-256 一致。160ms 也有 ModelScope 节点（`rqxjqr/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8`，已上传并核对大小与 SHA-256 一致）。
 
 - Release 页：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - ModelScope：<https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8>
@@ -33,7 +33,7 @@
 | 160ms | `sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2` | 133,898,007 | `8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399` |
 | 480ms | `sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2` | 133,895,136 | `fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74` |
 
-下载 URL：Release 是 `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/<文件名>`，ModelScope 是 `https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master/<文件名>`（仓库只存 480ms 那一个文件，160ms 没有镜像，回主源）。
+下载 URL：Release 是 `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/<文件名>`，ModelScope 480ms 是 `https://www.modelscope.cn/models/adaada88/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master/<文件名>`，160ms 是 `https://www.modelscope.cn/models/rqxjqr/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8/resolve/master/<文件名>`（已上传，可下载；失败时回 k2-fsa 原始发布源）。
 
 许可 Apache-2.0（ModelScope 模型卡写明，上游是 k2-fsa 官方发布）。「关于 → 数据来源」加一行：本地语音模型 sherpa-onnx X-ASR，k2-fsa，Apache-2.0。
 

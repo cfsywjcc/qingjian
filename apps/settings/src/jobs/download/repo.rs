@@ -18,14 +18,18 @@ impl Repo {
         }
     }
 
-    /// Release 附件的地址前缀，后面接 `/<标签>/<文件>`。GitHub 在前（主源），Gitee 在后（备用）；
-    /// 两边同时取清单，先回来的先用，先回来的那边也排在分块下载前面。
+    /// Release 附件的地址前缀，后面接 `/<标签>/<文件>`。优先自己的仓库（GitHub 主源、Gitee 备用），
+    /// 再回落上游 qingjian-team；首先链接必须是 GitHub，Gitee 只作备用。
+    /// 自己的仓库由 `tools/release/upload-own-releases.py` 上传（标签、附件名、manifest.json 与上游一致）；
+    /// 几个地址同时取清单，先回来的先用，先回来的那边也排在分块下载前面。
     pub fn release_hosts(self) -> Vec<String> {
         if let Some(mirror) = mirror() {
             return vec![mirror];
         }
         let name = self.name();
         vec![
+            "https://github.com/cfsywjcc/qingjian/releases/download".to_owned(),
+            "https://gitee.com/cgwlos/qingjian/releases/download".to_owned(),
             format!("https://github.com/qingjian-team/{name}/releases/download"),
             format!("https://gitee.com/qingjian-team/{name}/releases/download"),
         ]

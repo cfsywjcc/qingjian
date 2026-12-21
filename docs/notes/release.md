@@ -92,6 +92,7 @@ cargo 命令全 `--locked`（含 `bundle.sh` 与 `build.ps1`）。普通 CI 只�
 语言模型、模型与词库都不在 git 里，发在两个数据仓库的 Release 上，主仓库用锁文件钉住标签与 SHA-256，
 跟用到新数据的代码同一个提交进去：checkout 哪个提交就拿到它对应的那版数据，离线自编译的人不会因为我们改了数据而编出坏包。
 
+- 主仓库镜像：<https://gitlab.com/qingjian-team/qingjian>、<https://gitcode.com/gh_mirrors/qi/qingjian>（与 GitHub 上游同步，源码参考用）。
 - 随包模型（语言模型 `lm.qj`、Linux 版随包的含章·通变）在模型仓库 [qingjian-models](https://github.com/qingjian-team/qingjian-models)（GitLab 镜像：<https://gitlab.com/qingjian-team/qingjian-models>）发版（`lm-v1.0.0`、`hanzhang-tongbian-v1.0.0`，打包与标签约定见那边的 `docs/maintaining.md`），
   `tools/release/models.lock` 钉住每个的标签与压缩包的 SHA-256。`tools/release/models-fetch.py` 按 `manifest.json` 逐块下载、拼回后按锁文件核对，
   解出模型文件放到锁文件写的位置（`data/generated/lm.qj`、`data/models/hanzhang-tongbian/`；压缩包缓存在 `target/release-data/models/`）。
@@ -100,7 +101,8 @@ cargo 命令全 `--locked`（含 `bundle.sh` 与 `build.ps1`）。普通 CI 只�
   `tools/release/dicts.lock` 钉住每本的标签与 `.qjz` 的 SHA-256。`tools/release/dicts-fetch.py` 核对后解成 `.qj` 放进 `data/generated/`（`.qjz` 缓存在 `target/release-data/dicts/`）。
   词库仓库发了新版或改了随包哪几本，跑 `dicts-fetch.py --update` 按它的 `index.json` 重写锁文件，提交（`chore(data): 随包词库 …`）；
   换了随包词库的文件名还要同步 `qingjian.iss`、`build.ps1`、安卓的 `build.gradle.kts` 和各壳加载的路径。别的词库与释义表不随包，在设置里下载。
-- 两个脚本都是 GitHub 与 Gitee 同时请求、先回来的用（共用 `tools/release/mirror.py`）；GitHub 排前面作主源，Gitee 只作最后备用（Gitee 仓库容易被封）。`tools/release/data-fetch.sh` 依次调它们，
+- 两个脚本都是 GitHub 与 Gitee 同时请求、先回来的用（共用 `tools/release/mirror.py`）；优先自己的仓库（`cfsywjcc/qingjian`、`cgwlos/qingjian`），再回落上游，GitHub 排前面作主源，Gitee 只作备用（Gitee 仓库容易被封）。
+  `tools/release/upload-own-releases.py` 可把本地缓存的词库 / 模型 / 语音模型传到自己的 GitHub（`GITHUB_TOKEN`）与 Gitee（`GITEE_TOKEN`，可选）Release 页，标签与附件名同上游、`manifest.json` 一并上传，支持 `--dry-run` 与重复运行跳过已传附件。`tools/release/data-fetch.sh` 依次调它们，
   `release.yml` 各平台的 job、mac 的 `bundle.sh` 与离线自编译都走它，Windows 的 `build.ps1` 直接调这两个脚本；已下过的只核对，`--verify` 不联网只核对。
   随包语言模型与含章·通变的摘要记进 `build-info.json`（`lm_sha256` / `p2c_model_sha256`）。文件缺失或哈希不符时打包失败，不会静默地发出错数据的包。
 

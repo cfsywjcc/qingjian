@@ -25,6 +25,8 @@ LOCK = ROOT / "tools/release/dicts.lock"
 CACHE = ROOT / "target/release-data/dicts"
 GENERATED = ROOT / "data/generated"
 RELEASE_HOSTS = (
+    "https://github.com/cfsywjcc/qingjian/releases/download",
+    "https://gitee.com/cgwlos/qingjian/releases/download",
     "https://github.com/qingjian-team/qingjian-dicts/releases/download",
     "https://gitee.com/qingjian-team/qingjian-dicts/releases/download",
 )

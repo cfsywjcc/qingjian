@@ -116,7 +116,6 @@
 - 哔哩哔哩：绒球形机器人（https://space.bilibili.com/31261043）
 - 鸿蒙开发交流群（QQ 群）：849943201
 - GitHub 仓库：https://github.com/cfsywjcc/qingjian/tree/rqxjqr
-- GitLab 仓库：https://gitlab.com/qingjian-team/qingjian
 - Gitee 仓库：https://gitee.com/cgwlos/qingjian/tree/rqxjqr
 
 我们会在收到你的反馈后尽快处理并回复。

@@ -7,12 +7,13 @@ import { common } from '@kit.AbilityKit';
 import { SetFoot, SetGroup, SetGroupTitle } from './SettingsUI';
 
 /**
- * 上游主仓：[站点, 地址]。GitHub / GitLab / Gitee 指向同一份上游源码，Gitee 仅作备用镜像。
+ * 上游主仓：[站点, 地址]。GitHub / GitLab / GitCode / Gitee 指向同一份上游源码，GitLab / GitCode / Gitee 均作镜像。
  * GPLv3 要求分发二进制时提供对应源码，所以两组都要列：上游 + 本构建实际分发仓。
  */
 const UPSTREAM_REPOS: string[][] = [
   ['GitHub', 'https://github.com/qingjian-team/qingjian'],
   ['GitLab', 'https://gitlab.com/qingjian-team/qingjian'],
+  ['GitCode', 'https://gitcode.com/gh_mirrors/qi/qingjian'],
   ['Gitee', 'https://gitee.com/qingjian-team/qingjian'],
 ];
 
