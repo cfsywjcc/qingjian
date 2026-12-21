@@ -160,7 +160,7 @@ export class ImeEngine {
     return Native.hasOffer(ImeEngine.handle);
   }
 
-  /** 候选条上放着上屏后的联想词：退格删词并收起候选条 */
+  /** 候选条上放着上屏后的联想词：退格先收起候选条，不动输入框 */
   public static hasFollowUps(): boolean {
     return Native.hasFollowUps(ImeEngine.handle);
   }

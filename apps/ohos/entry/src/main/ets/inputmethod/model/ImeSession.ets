@@ -617,8 +617,8 @@ export class ImeSession {
   }
 
   /** 退格：组字中缩码，否则删输入框字符。
-   *  候选条上放着上屏后的联想词：删词并收起候选条，一下到位（同安卓删词；联想帧被退格帧顶掉，
-   *  不然第一下退格「删不掉」、只把联想收了）；电话邮箱 / 「撤销」这类补全先只收起，不动输入框（同安卓）。
+   *  候选条上放着上屏后的联想词 / 电话邮箱 / 「撤销」这类补全时，先只收起候选条，不动输入框里的字；
+   *  再点一次删除才删输入框字符。
    *  组句外刚补完一对时（光标前后正是这一对）连右半边一起删（同安卓）。 */
   public static backspace(repeat: boolean = false): void {
     // 语音输入待上屏时：删除键先撤回语音（不删输入框文字）；撤回后长按也不再连删
@@ -632,11 +632,6 @@ export class ImeSession {
     ImeSession.exitNotice();
     if (!ImeState.hasComposition()) {
       if (ImeEngine.ready() && ImeEngine.hasFollowUps()) {
-        if (FloatingEditorModel.active()) {
-          FloatingEditorModel.deleteBefore(1);
-        } else {
-          PanelController.deleteForward(1);
-        }
         ImeSession.applyFrame(ImeEngine.escape());
         return;
       }
