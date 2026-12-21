@@ -33,6 +33,39 @@ export class ImeSession {
   /** 删除键这次按住开始时正在组字：长按只删组字，删完就停，不许继续删输入框里已上屏的字 */
   private static deleteHoldGuard: boolean = false;
 
+  // ---------- 输入框类型（EditorKind，同安卓 Composer） ----------
+  // OpenHarmony EditorAttribute.inputPattern 的固定取值（见 @ohos.inputMethodEngine）
+  private static readonly PATTERN_NUMBER: number = 2;
+  private static readonly PATTERN_PHONE: number = 3;
+  private static readonly PATTERN_DATETIME: number = 4;
+  private static readonly PATTERN_EMAIL: number = 5;
+  private static readonly PATTERN_URI: number = 6;
+  private static readonly PATTERN_PASSWORD: number = 7;
+  private static readonly PATTERN_PASSWORD_SCREEN_LOCK: number = 8;
+  private static readonly PATTERN_PASSWORD_NUMBER: number = 9;
+  private static readonly PATTERN_NEW_PASSWORD: number = 11;
+  private static readonly PATTERN_NUMBER_DECIMAL: number = 12;
+  private static readonly PATTERN_ONE_TIME_CODE: number = 13;
+
+  /** 直通输入（密码 / 邮箱 / 数字电话日期等）：字母数字直接上屏，不过拼音引擎 */
+  private static directInput: boolean = false;
+  /** 纯标点输入（网址）：字母仍可组字，标点原样半角上屏、不成对 */
+  private static plainPunctuation: boolean = false;
+  /** 私密输入（密码 / 验证码）：不学习、不记统计与生词、不发云端 */
+  private static privateInput: boolean = false;
+
+  // ---------- 上屏后补全（邮箱域名、算式结果） ----------
+  /** 候选条上当前是不是补全候选（光标前文补全，不是组字） */
+  private static completing: boolean = false;
+  /** 补全刷新防抖计时器；-1 为没有待执行 */
+  private static completionTimer: number = -1;
+  /** 补全刷新代号：异步读光标前文期间又有新按键就作废旧结果 */
+  private static completionGen: number = 0;
+  /** 补全最多读光标前多少个字符（同安卓 Composer.refreshCompletions） */
+  private static readonly COMPLETION_CONTEXT: number = 80;
+  /** 上屏 / 删字后等输入框落定的防抖毫秒数 */
+  private static readonly COMPLETION_DELAY_MS: number = 30;
+
   /** 设置变更的公共事件名（自定义事件，同 bundle 内发布订阅不需要权限） */
   private static readonly SETTINGS_EVENT: string = 'qingjian.settings_changed';
   /** 广播防抖计时器：一次设置操作可能连写好几条 prefs，只发一次事件 */
@@ -66,6 +99,7 @@ export class ImeSession {
       ImeSession.setMetered(true);
       ImeState.resetSession();
       ImeSession.nineSynced = null;
+      ImeSession.resetEditorKind();
       ImeEngine.reset();
       StripRenderer.clear();
       DesktopRenderer.clear();
@@ -80,6 +114,9 @@ export class ImeSession {
     };
     PanelController.startHook = (): void => {
       ImeSession.syncEngine();
+    };
+    PanelController.editorHook = (inputPattern: number): void => {
+      ImeSession.applyEditorPattern(inputPattern);
     };
   }
 
@@ -160,6 +197,7 @@ export class ImeSession {
     // 全角标点键面跟设置走（主应用里改过开关后，广播同步到这里要刷新键面）
     AppStorage.setOrCreate(ImeState.FULL_WIDTH, ImePrefs.fullWidthPunctuation());
     ImeSession.applyOptions();
+    ImeEngine.setPrivate(ImeSession.privateInput);
     ImeSession.applyScheme(ImePrefs.scheme());
     // 基础键盘形态与存盘的布局对齐（重启、收起重开、另一端改了方案都回到用户选的布局）；
     // 面板类形态（符号 / 剪贴板等）不动，等面板自己返回
@@ -278,6 +316,58 @@ export class ImeSession {
     // pinyin9 / pinyin26 / english26 不需要额外开关，九宫格由 syncNineKey 按键盘形态交
   }
 
+  /** 输入框类型判定（同安卓 EditorKind）：按 OpenHarmony EditorAttribute.inputPattern 决定
+   *  直通、纯标点、私密输入，数字类输入框自动弹数字键盘。pattern < 0 表示新会话先回普通文本缺省。 */
+  public static applyEditorPattern(pattern: number): void {
+    if (pattern < 0) {
+      ImeSession.setEditorKind(false, false, false);
+      ImeSession.completing = false;
+      ImeSession.cancelCompletionRefresh();
+      return;
+    }
+    const password = pattern === ImeSession.PATTERN_PASSWORD
+      || pattern === ImeSession.PATTERN_PASSWORD_SCREEN_LOCK
+      || pattern === ImeSession.PATTERN_PASSWORD_NUMBER
+      || pattern === ImeSession.PATTERN_NEW_PASSWORD;
+    const privateInput = password || pattern === ImeSession.PATTERN_ONE_TIME_CODE;
+    const direct = privateInput
+      || pattern === ImeSession.PATTERN_NUMBER
+      || pattern === ImeSession.PATTERN_PHONE
+      || pattern === ImeSession.PATTERN_DATETIME
+      || pattern === ImeSession.PATTERN_EMAIL
+      || pattern === ImeSession.PATTERN_NUMBER_DECIMAL;
+    const plain = pattern === ImeSession.PATTERN_URI;
+    const numbers = pattern === ImeSession.PATTERN_NUMBER
+      || pattern === ImeSession.PATTERN_PHONE
+      || pattern === ImeSession.PATTERN_DATETIME
+      || pattern === ImeSession.PATTERN_PASSWORD_NUMBER
+      || pattern === ImeSession.PATTERN_NUMBER_DECIMAL
+      || pattern === ImeSession.PATTERN_ONE_TIME_CODE;
+    ImeSession.setEditorKind(direct, plain, privateInput);
+    if (numbers) {
+      ImeSession.openNumberPad();
+    } else if (ImeState.mode() === ImeState.MODE_NUMBER) {
+      // 新输入框不是数字类：上一个数字框留下的数字页自动退回原键盘
+      ImeSession.backToPrevMode();
+    }
+  }
+
+  private static setEditorKind(direct: boolean, plain: boolean, privateInput: boolean): void {
+    ImeSession.directInput = direct;
+    ImeSession.plainPunctuation = plain;
+    ImeSession.privateInput = privateInput;
+    if (ImeEngine.ready()) {
+      ImeEngine.setPrivate(privateInput);
+    }
+  }
+
+  /** 会话结束 / 收起键盘：清掉上一个输入框的输入类型与补全状态 */
+  private static resetEditorKind(): void {
+    ImeSession.setEditorKind(false, false, false);
+    ImeSession.completing = false;
+    ImeSession.cancelCompletionRefresh();
+  }
+
   /** 键盘形态（九宫格）同步进引擎：缓存未知（复位 / 启动后）时强制下发，
    *  避免引擎 nine 还开着、MODE 已被打回 26 键的失步 */
   private static syncNineKey(): void {
@@ -306,8 +396,9 @@ export class ImeSession {
   /** 26 键字母；explicit 为 true 时大小写由调用方决定（长按气泡显式选的小写），不受大写键影响 */
   public static inputChar(ch: string, explicit: boolean = false): void {
     ImeSession.exitNotice();
-    // 输入码只收字母、不过拼音：同安卓 directInput（Composer 不进引擎，字母直接 commit）
-    if (FloatingEditorModel.lettersOnly()) {
+    // 输入码只收字母、不过拼音；密码 / 邮箱 / 数字等直通输入框也字母直接上屏：
+    // 同安卓 directInput（Composer 不进引擎，字母直接 commit）
+    if (FloatingEditorModel.lettersOnly() || ImeSession.directInput) {
       const shiftState = AppStorage.get<number>(ImeState.SHIFT) ?? ImeState.SHIFT_OFF;
       const out = shiftState > 0 && !explicit ? ch.toUpperCase() : ch.toLowerCase();
       ImeSession.consumeShift();
@@ -356,8 +447,9 @@ export class ImeSession {
    */
   public static inputPhysicalChar(ch: string, upper: boolean): void {
     ImeSession.exitNotice();
-    // 输入码直通：物理键盘字母也只进输入码缓冲（过滤规则同软键盘）
-    if (FloatingEditorModel.lettersOnly()) {
+    // 输入码直通：物理键盘字母也只进输入码缓冲（过滤规则同软键盘）；
+    // 密码 / 邮箱 / 数字等直通输入框同理，字母数字直接上屏
+    if (FloatingEditorModel.lettersOnly() || ImeSession.directInput) {
       ImeSession.commit(ch);
       return;
     }
@@ -386,6 +478,10 @@ export class ImeSession {
   /** 九宫格数字键 */
   public static inputT9(digit: string): void {
     ImeSession.exitNotice();
+    if (ImeSession.directInput) {
+      ImeSession.commit(digit);
+      return;
+    }
     const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
     if (!chinese) {
       // 英文态九宫格直接上屏数字
@@ -411,11 +507,26 @@ export class ImeSession {
   }
 
   /** 标点键：中文键盘交 Core 转全 / 半角（「中文标点全角」开关在这生效——
-   *  原来壳侧 mapPunct 硬编码全角，开关形同虚设），再走成对符号编辑上屏 */
+   *  原来壳侧 mapPunct 硬编码全角，开关形同虚设），再走成对符号编辑上屏。
+   *  算式 / 码点模式下运算符交进缓冲区；密码 / 邮箱直通与网址纯标点原样半角上屏、不成对。 */
   public static inputPunct(raw: string): void {
     ImeSession.exitNotice();
+    if (ImeState.hasComposition() && ImeState.expression()) {
+      if (ImeSession.inputExpressionText(raw)) {
+        return;
+      }
+    }
     if (ImeState.hasComposition()) {
-      ImeSession.applyFrame(ImeEngine.select(0));
+      const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+      if (raw === '@' || !chinese || ImeSession.plainPunctuation) {
+        ImeSession.applyFrame(ImeEngine.enter());
+      } else {
+        ImeSession.applyFrame(ImeEngine.select(0));
+      }
+    }
+    if (ImeSession.directInput || ImeSession.plainPunctuation) {
+      ImeSession.commitSymbol(raw, false);
+      return;
     }
     const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
     const out = (chinese && ImeEngine.ready())
@@ -425,13 +536,71 @@ export class ImeSession {
   }
 
   /** 符号键盘 / 数字键盘的符号键：原文上屏——看到什么字符就输出什么字符，
-   *  不走引擎的全 / 半角转换（那是 26 键键盘标点键的事），也不自动补对 */
+   *  不走引擎的全 / 半角转换（那是 26 键键盘标点键的事），也不自动补对。
+   *  算式 / 码点模式下数字与运算符交进缓冲区（'=' 选「算式=结果」那条候选）；
+   *  组字中按 '@' / 英文态 / 纯标点输入框先原样上屏已敲字母，不让符号把组字顶成候选。 */
   public static inputSym(raw: string): void {
     ImeSession.exitNotice();
+    if (ImeState.hasComposition() && ImeState.expression()) {
+      if (ImeSession.inputExpressionText(raw)) {
+        return;
+      }
+    }
     if (ImeState.hasComposition()) {
-      ImeSession.applyFrame(ImeEngine.select(0));
+      const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+      if (raw === '@' || !chinese || ImeSession.plainPunctuation) {
+        ImeSession.applyFrame(ImeEngine.enter());
+      } else {
+        ImeSession.applyFrame(ImeEngine.select(0));
+      }
     }
     ImeSession.commit(raw);
+  }
+
+  /** 算式 / 码点模式里按了数字、运算符或符号：算式字符交进缓冲区；
+   *  '=' 上屏「算式=结果」那条（没有就首选）；别的先顶首选再原样上屏（同安卓 onExpressionText）。 */
+  private static inputExpressionText(raw: string): boolean {
+    if (!ImeState.hasComposition() || !ImeState.expression() || raw.length !== 1) {
+      return false;
+    }
+    const code = ImeEngine.expressionChar(raw.charCodeAt(0));
+    if (code !== 0) {
+      const frame = ImeEngine.push(String.fromCharCode(code));
+      if (frame !== null) {
+        ImeSession.applyFrame(frame);
+        return true;
+      }
+      return false;
+    }
+    if (raw === '=') {
+      const candidates = ImeState.candidates();
+      let index = 0;
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i].indexOf('=') >= 0) {
+          index = i;
+          break;
+        }
+      }
+      ImeSession.selectIndex(index);
+      return true;
+    }
+    ImeSession.selectIndex(0);
+    return false;
+  }
+
+  /** 选第 index 个候选；这帧没上屏东西却还在组字（还没定下来）就退回原样上屏 */
+  private static selectIndex(index: number): void {
+    let frame = ImeEngine.select(index);
+    if (frame === null) {
+      return;
+    }
+    if (frame.commit.length === 0 && frame.preedit.length > 0) {
+      const raw = ImeEngine.enter();
+      if (raw !== null) {
+        frame = raw;
+      }
+    }
+    ImeSession.applyFrame(frame);
   }
 
   /** 长按气泡选中的字符上屏（同安卓 onKeyChoice）：小写字母进拼音（26 键照常敲键；
@@ -456,10 +625,20 @@ export class ImeSession {
       ImeSession.inputChar(letter, true);
       return;
     }
-    if (ImeState.hasComposition()) {
-      ImeSession.applyFrame(ImeEngine.select(0));
+    if (ImeState.hasComposition() && ImeState.expression()) {
+      if (ImeSession.inputExpressionText(text)) {
+        return;
+      }
     }
-    if (ImeSession.isPairText(text)) {
+    if (ImeState.hasComposition()) {
+      const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+      if (text === '@' || !chinese || ImeSession.plainPunctuation) {
+        ImeSession.applyFrame(ImeEngine.enter());
+      } else {
+        ImeSession.applyFrame(ImeEngine.select(0));
+      }
+    }
+    if (!ImeSession.directInput && !ImeSession.plainPunctuation && ImeSession.isPairText(text)) {
       ImeSession.insertPair(text);
       return;
     }
@@ -606,7 +785,9 @@ export class ImeSession {
       FloatingEditorModel.deleteBefore(1);
       return;
     }
-    PanelController.deleteForward(1);
+    PanelController.deleteForwardThen(1, (): void => {
+      ImeSession.scheduleCompletionRefresh();
+    });
   }
 
   /** 空格：组字中上首选，否则上空格 */
@@ -627,10 +808,16 @@ export class ImeSession {
     ImeSession.commit(' ');
   }
 
-  /** 回车：组字中敲的字母原样上屏，否则按输入框的回车类型发送；编辑框里只在正文换行 */
+  /** 回车：组字中敲的字母原样上屏（注音组句里是键位 ASCII，落下没意义，改上屏首选，同安卓 settle），
+   *  否则按输入框的回车类型发送；编辑框里只在正文换行 */
   public static enter(): void {
     ImeSession.exitNotice();
     if (ImeState.hasComposition()) {
+      const scheme = AppStorage.get<string>(ImeState.SCHEME) ?? 'pinyin26';
+      if (scheme === 'zhuyin' && (AppStorage.get<boolean>(ImeState.CHINESE) ?? true)) {
+        ImeSession.selectIndex(0);
+        return;
+      }
       ImeSession.applyFrame(ImeEngine.enter());
       return;
     }
@@ -639,6 +826,8 @@ export class ImeSession {
       return;
     }
     PanelController.sendEnter();
+    // 回车换行后补全候选按新光标前文重算（焦点切走时 resetHook 会取消）
+    ImeSession.scheduleCompletionRefresh();
   }
 
   /** 点选候选（index 从 0 起，0 是首选）；拼音没吃完就接着组句 */
@@ -679,6 +868,8 @@ export class ImeSession {
       return;
     }
     PanelController.moveCursor(direction);
+    // 光标挪过之后补全候选按新光标前文重算 / 收起（拖动手势连发，防抖到最后一次）
+    ImeSession.scheduleCompletionRefresh();
   }
 
   /** 展开面板的「全部 / 单字」切换单字模式 */
@@ -689,17 +880,72 @@ export class ImeSession {
   /** 直接上屏（符号 / 表情 / 剪贴板 / 常用语）；未锁定时上屏一个就回键盘 */
   public static commitRaw(text: string): void {
     ImeSession.commit(text);
+    ImeSession.leavePanelIfUnlocked();
+  }
+
+  /** 上屏并留在面板里（表情面板按原型：上屏后留在面板） */
+  public static commitKeep(text: string): void {
+    ImeSession.commit(text);
+  }
+
+  /** 完整符号面板里点了一个符号：与符号键盘 / 数字键盘同一套候选逻辑——
+   *  算式 / 码点模式下数字、运算符交进缓冲区（'=' 选「算式=结果」那条候选）；
+   *  其余组字先按中英 / 纯标点规则收尾，再原文上屏；未锁定时上屏一个就回键盘 */
+  public static inputPanelSymbol(sym: string): void {
+    ImeSession.exitNotice();
+    if (ImeState.hasComposition() && ImeState.expression()) {
+      if (ImeSession.inputExpressionText(sym)) {
+        if (ImeState.hasComposition()) {
+          return;
+        }
+        ImeSession.leavePanelIfUnlocked();
+        return;
+      }
+    }
+    if (ImeState.hasComposition()) {
+      const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+      if (sym === '@' || !chinese || ImeSession.plainPunctuation) {
+        ImeSession.applyFrame(ImeEngine.enter());
+      } else {
+        ImeSession.selectIndex(0);
+      }
+    }
+    ImeSession.commit(sym);
+    ImeSession.leavePanelIfUnlocked();
+  }
+
+  /** 符号键盘上的成对键（引号、括号等）：先按候选逻辑收尾 / 交进算式缓冲区，
+   *  直通与纯标点输入框不成对、原样上屏；其余上屏一对、光标退中间 */
+  public static inputPair(pair: string): void {
+    ImeSession.exitNotice();
+    if (ImeState.hasComposition() && ImeState.expression()) {
+      if (ImeSession.inputExpressionText(pair)) {
+        return;
+      }
+    }
+    if (ImeState.hasComposition()) {
+      const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+      if (pair === '@' || !chinese || ImeSession.plainPunctuation) {
+        ImeSession.applyFrame(ImeEngine.enter());
+      } else {
+        ImeSession.selectIndex(0);
+      }
+    }
+    if (ImeSession.directInput || ImeSession.plainPunctuation) {
+      ImeSession.commit(pair);
+      return;
+    }
+    ImeSession.insertPair(pair);
+  }
+
+  /** 符号 / 表情面板未锁定时：上屏一个就回键盘（候选条随键盘露出） */
+  private static leavePanelIfUnlocked(): void {
     const mode = ImeState.mode();
     const panelMode = mode === ImeState.MODE_SYMBOL || mode === ImeState.MODE_EMOJI;
     if (!ImeState.hasComposition() && panelMode
       && !(AppStorage.get<boolean>(ImeState.SYMBOL_LOCK) ?? false)) {
       ImeSession.backToPrevMode();
     }
-  }
-
-  /** 上屏并留在面板里（表情面板按原型：上屏后留在面板） */
-  public static commitKeep(text: string): void {
-    ImeSession.commit(text);
   }
 
   /** 两次点大写键间隔在这以内算双击（英文态锁定大写）。计时是抬手到抬手，
@@ -879,19 +1125,31 @@ export class ImeSession {
     PanelController.hidePanel();
   }
 
-  /** 打开符号面板并定位分类 */
+  /** 打开符号面板并定位分类：算式 / 码点模式下保留组句（面板里的数字、运算符继续交进缓冲区），
+   *  其余组字先顶首选上屏 */
   public static openSymbol(cat: number): void {
+    if (ImeState.hasComposition() && !ImeState.expression()) {
+      ImeSession.selectIndex(0);
+    }
     AppStorage.setOrCreate(ImeState.SYMBOL_CAT, cat);
     ImeSession.setMode(ImeState.MODE_SYMBOL);
   }
 
-  /** 进 26 键符号键盘（「符」键）；里面的「更多」再进完整符号面板 */
+  /** 进 26 键符号键盘（「符」键）；里面的「更多」再进完整符号面板。
+   *  算式 / 码点模式下保留组句（里面的数字、运算符要继续交进缓冲区），其余组字先顶首选 */
   public static openSymbolPad(): void {
+    if (ImeState.hasComposition() && !ImeState.expression()) {
+      ImeSession.selectIndex(0);
+    }
     ImeSession.setMode(ImeState.MODE_SYMBOL_PAD);
   }
 
-  /** 进数字九宫格（「123」键）；返回键回进入前的键盘形态 */
+  /** 进数字九宫格（「123」键）；返回键回进入前的键盘形态。
+   *  算式 / 码点模式下保留组句（v1+2 要在这里敲数字和运算符），其余组字先顶首选 */
   public static openNumberPad(): void {
+    if (ImeState.hasComposition() && !ImeState.expression()) {
+      ImeSession.selectIndex(0);
+    }
     ImeSession.setMode(ImeState.MODE_NUMBER);
   }
 
@@ -938,8 +1196,12 @@ export class ImeSession {
     }
   }
 
-  /** 语音识别出的一段文字上屏（VoicePanel 发送） */
+  /** 语音识别出的一段文字上屏（VoicePanel 发送）；直通输入框不进引擎、原样上屏 */
   public static commitVoiceText(text: string): void {
+    if (ImeSession.directInput || !ImeEngine.ready()) {
+      ImeSession.commit(text);
+      return;
+    }
     ImeSession.applyFrame(ImeEngine.commitVoice(text));
   }
 
@@ -1428,22 +1690,31 @@ export class ImeSession {
   }
 
   /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与位图；
-   *  编辑框开着时替换与上屏落进编辑缓冲，不进外部输入框 */
-  private static applyFrame(frame: NativeFrame | null): void {
+   *  编辑框开着时替换与上屏落进编辑缓冲，不进外部输入框。
+   *  fromCompletion 为 true 表示这帧是光标前文补全（邮箱 / 算式）的候选，不是真实按键帧 */
+  private static applyFrame(frame: NativeFrame | null, fromCompletion: boolean = false): void {
     if (frame === null) {
       return;
     }
+    if (!fromCompletion) {
+      // 真实按键 / 同步帧会改写候选条：作废还没回来的补全查询，别让旧结果覆盖新状态
+      ImeSession.cancelCompletionRefresh();
+    }
     if (FloatingEditorModel.active()) {
       FloatingEditorModel.applyCommit(frame.replace, frame.commit);
-    } else {
-      if (frame.replace > 0) {
-        PanelController.deleteForward(frame.replace);
-      }
-      if (frame.commit.length > 0) {
-        PanelController.insertText(frame.commit);
-      }
+    } else if (frame.replace > 0) {
+      // 先删后插（补全候选把光标前的算式替换成结果）：等删除落定再上屏，别让两条异步调用乱序
+      const commitText = frame.commit;
+      PanelController.deleteForwardThen(frame.replace, (): void => {
+        if (commitText.length > 0) {
+          PanelController.insertText(commitText);
+        }
+      });
+    } else if (frame.commit.length > 0) {
+      PanelController.insertText(frame.commit);
     }
     ImeState.applyFrame(frame);
+    ImeSession.completing = frame.preedit.length === 0 && frame.candidates.length > 0;
     if (ImeSession.desktopView()) {
       // 桌面形态（M7.2）：候选窗浮层刷位图、面板贴新尺寸；候选条位图不用
       DesktopRenderer.update();
@@ -1467,9 +1738,71 @@ export class ImeSession {
     if (FloatingEditorModel.active()) {
       FloatingEditorModel.insert(text);
     } else {
-      PanelController.insertText(text);
+      PanelController.insertTextThen(text, (): void => {
+        ImeSession.scheduleCompletionRefresh();
+      });
     }
     ImeState.setCode('');
     StripRenderer.clear();
+  }
+
+  // ---------- 上屏后补全（邮箱域名 / 算式结果；同安卓 Composer.refreshCompletions） ----------
+
+  /** 上屏 / 删字后安排一次补全刷新（防抖；期间又有新动作就作废重排） */
+  private static scheduleCompletionRefresh(): void {
+    if (ImeSession.completionTimer !== -1) {
+      clearTimeout(ImeSession.completionTimer);
+    }
+    const gen = ++ImeSession.completionGen;
+    ImeSession.completionTimer = setTimeout((): void => {
+      ImeSession.completionTimer = -1;
+      if (gen !== ImeSession.completionGen) {
+        return;
+      }
+      void ImeSession.refreshCompletions(gen);
+    }, ImeSession.COMPLETION_DELAY_MS);
+  }
+
+  /** 作废待执行的补全刷新（真实按键帧 / 会话复位 / 换输入框时调） */
+  private static cancelCompletionRefresh(): void {
+    ImeSession.completionGen++;
+    if (ImeSession.completionTimer !== -1) {
+      clearTimeout(ImeSession.completionTimer);
+      ImeSession.completionTimer = -1;
+    }
+  }
+
+  /**
+   * 按光标前文向引擎要补全候选：邮箱域名（刚敲完 '@' 或在域名里继续敲）、算式结果（光标前是数字 / ')' / '='）。
+   * 与安卓一致：组字中 / 编辑框里 / 私密输入框不补全；补全候选只在候选条展示，不碰输入框文本。
+   */
+  private static async refreshCompletions(gen: number): Promise<void> {
+    if (!ImeEngine.ready() || ImeState.hasComposition()) {
+      return;
+    }
+    if (FloatingEditorModel.active() || ImeSession.privateInput) {
+      return;
+    }
+    const before = await PanelController.getTextBeforeCursor(ImeSession.COMPLETION_CONTEXT);
+    if (gen !== ImeSession.completionGen || ImeState.hasComposition()) {
+      return;
+    }
+    if (!ImeSession.completing) {
+      const last = before.length > 0 ? before.charCodeAt(before.length - 1) : 0;
+      const mayCalc = last !== 0 && ImeEngine.mayEndCalculation(last);
+      if (before.indexOf('@') < 0 && !mayCalc) {
+        return;
+      }
+    }
+    const frame = ImeEngine.complete(before);
+    if (frame === null || gen !== ImeSession.completionGen || ImeState.hasComposition()) {
+      return;
+    }
+    const has = frame.candidates.length > 0;
+    if (!has && !ImeSession.completing) {
+      return;
+    }
+    ImeSession.completing = has;
+    ImeSession.applyFrame(frame, true);
   }
 }

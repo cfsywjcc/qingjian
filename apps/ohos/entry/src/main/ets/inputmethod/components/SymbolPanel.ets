@@ -19,6 +19,10 @@ export struct SymbolPanel {
   @StorageLink(ImeState.SYMBOL_CAT) @Watch('syncSource') cat: number = 0;
   @StorageLink(ImeState.LEFT_HAND) leftHand: boolean = false;
   @StorageProp(ImeState.PANEL_H) panelH: number = 272;
+  /** 候选条是否占着顶部（组字 / 算式候选 / 邮箱、算式补全）：与键盘形态一致，有就替换工具栏位置 */
+  @StorageProp(ImeState.HAS_COMPOSITION) hasComposition: boolean = false;
+  @StorageProp(ImeState.HAS_CANDIDATES) hasCandidates: boolean = false;
+  @StorageProp(ImeState.CANDIDATE_SCALE) candScale: number = 1;
   @StorageProp(ImeState.PAL_KEY_FN) palKeyFn: string = '#D3D7CC';
   @StorageProp(ImeState.PAL_PRESSED) palPressed: string = '#D3D7CC';
   @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
@@ -63,11 +67,21 @@ export struct SymbolPanel {
     return this.cats[this.catIndex()].items;
   }
 
+  /** 顶部候选条是否显示（同 Index 键盘形态的判定：组字或有候选） */
+  private hasBar(): boolean {
+    return this.hasComposition || this.hasCandidates;
+  }
+
+  /** 候选条占高（vp）：同 CandidateBar.contentH + 上下内边距 */
+  private barH(): number {
+    return this.hasBar() ? 59 * Math.max(1, this.candScale) + 11 : 0;
+  }
+
   /** 一格高度：正好排 4 行，多出来的上下滑 */
   private cellH(): number {
-    // 悬浮编辑框开着时面板上部被编辑框占掉一段，符号区按剩余高度算
+    // 悬浮编辑框开着时面板上部被编辑框占掉一段；有候选条时顶部也被它占掉，符号区按剩余高度算
     const editing = (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
-    const content = Math.max(120, this.panelH - editing - 8 - (this.leftHand ? 0 : 40));
+    const content = Math.max(120, this.panelH - editing - this.barH() - 8 - (this.leftHand ? 0 : 40));
     return content / 4;
   }
 
@@ -87,7 +101,7 @@ export struct SymbolPanel {
       .padding(0)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
       .onClick((): void => {
-        ImeSession.commitRaw(sym);
+        ImeSession.inputPanelSymbol(sym);
         recordPanelUse(sym);
       })
     }
@@ -319,7 +333,7 @@ export struct SymbolPanel {
       }
     }
     .width('100%')
-    .height('100%')
+    .layoutWeight(1)
     .padding({ left: 3, right: 3, top: 6, bottom: 2 })
   }
 }

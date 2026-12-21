@@ -531,6 +531,8 @@ export class ImeState {
       ImeState.setStringArray(ImeState.CANDIDATE_SENSES, []);
       ImeState.setString(ImeState.PREEDIT, '');
       ImeState.setBool(ImeState.HAS_CANDIDATES, false);
+      // 组句清空后不再处于算式 / 码点模式（applyFrame 随后会按帧重设）
+      ImeState.setBool(ImeState.EXPRESSION, false);
     }
   }
 
@@ -573,6 +575,11 @@ export class ImeState {
   /** 是否在组字中（候选条替换工具栏） */
   public static hasComposition(): boolean {
     return AppStorage.get<boolean>(ImeState.HAS_COMPOSITION) ?? false;
+  }
+
+  /** 当前组句是否处于算式 / 码点模式（数字、运算符、字母要交进引擎缓冲区） */
+  public static expression(): boolean {
+    return AppStorage.get<boolean>(ImeState.EXPRESSION) ?? false;
   }
 
   /** 读当前候选（组件与动作层共用） */

@@ -118,6 +118,11 @@ export class PanelController {
   public static resetHook: (() => void) | undefined = undefined;
   /** inputStart 时由 ImeSession 注册的引擎同步回调（方案、外观、候选条位图） */
   public static startHook: (() => void) | undefined = undefined;
+  /** 输入框属性（inputPattern）解析完 / 会话开始时由 ImeSession 注册：决定私密、直通、纯标点、数字键盘。
+   *  -1 表示新会话先回到普通文本缺省，等 getEditorAttribute 返回再按实际类型交一次 */
+  public static editorHook: ((inputPattern: number) => void) | undefined = undefined;
+  /** inputStart 会话序号：异步 getEditorAttribute 回来时旧会话已结束就丢弃 */
+  private static inputToken: number = 0;
 
   public static vp2px(vp: number): number {
     return vp * (PanelController.densityDPI / 160);
@@ -590,13 +595,31 @@ export class PanelController {
       // 软键盘临时态是一次性的：新会话（下次唤起输入法）回到桌面形态 + 常驻状态栏
       AppStorage.setOrCreate(ImeState.SOFT_KB_FORCED, false);
       PanelController.softKeyboardPinned = false;
+      // 换输入框先回普通文本缺省（清掉上一个输入框的私密 / 直通 / 纯标点状态），
+      // 等 getEditorAttribute 回来再按实际类型交一次
+      if (PanelController.editorHook) {
+        PanelController.editorHook(-1);
+      }
       if (PanelController.startHook) {
         PanelController.startHook();
       }
+      const token = ++PanelController.inputToken;
       textInputClient.getEditorAttribute().then((attr: inputMethodEngine.EditorAttribute): void => {
+        if (token !== PanelController.inputToken) {
+          return;
+        }
         AppStorage.setOrCreate(ImeState.ENTER_TYPE, attr.enterKeyType);
+        if (PanelController.editorHook) {
+          PanelController.editorHook(attr.inputPattern);
+        }
       }).catch((): void => {
+        if (token !== PanelController.inputToken) {
+          return;
+        }
         AppStorage.setOrCreate(ImeState.ENTER_TYPE, 0);
+        if (PanelController.editorHook) {
+          PanelController.editorHook(0);
+        }
       });
       // 实体键盘已连接（M7.2）：会话一开始就把面板立成桌面候选窗浮层，位置等
       // cursorContextChange 报上来光标坐标后再贴。用户主动 pin 了软键盘时不重入桌面
@@ -613,6 +636,7 @@ export class PanelController {
     // SDK 要求 off 时传同一个回调，保存引用
     const inputStopCallback = (): void => {
       // 只复位会话状态；窗口与监听属于 Ability 生命周期，不能在这里销毁
+      PanelController.inputToken++;
       PanelController.textInputClient = undefined;
       PanelController.kbController = undefined;
       // 软键盘临时态随会话一起结束
@@ -748,10 +772,47 @@ export class PanelController {
     });
   }
 
+  /** 上屏并在写入完成后回调（补全要等输入框文本落定后再读光标前文） */
+  public static insertTextThen(text: string, then: () => void): void {
+    const client = PanelController.textInputClient;
+    if (client === undefined) {
+      then();
+      return;
+    }
+    client.insertText(text).then((): void => {
+      then();
+    }).catch((): void => {
+      then();
+    });
+  }
+
   /** 退格删字：删光标前 length 个字符（OpenHarmony 的 Forward 指光标前，见 deleteForwardSync 说明） */
   public static deleteForward(length: number): void {
     PanelController.textInputClient?.deleteForward(length).catch((): void => {
     });
+  }
+
+  /** 删字完成后回调（补全要按删除后的光标前文重算） */
+  public static deleteForwardThen(length: number, then: () => void): void {
+    const client = PanelController.textInputClient;
+    if (client === undefined) {
+      then();
+      return;
+    }
+    client.deleteForward(length).then((): void => {
+      then();
+    }).catch((): void => {
+      then();
+    });
+  }
+
+  /** 读光标前最多 length 个字符（OpenHarmony 的 Forward 指光标前）；读不到返回空串 */
+  public static getTextBeforeCursor(length: number): Promise<string> {
+    const client = PanelController.textInputClient;
+    if (client === undefined) {
+      return Promise.resolve('');
+    }
+    return client.getForward(length).catch((): string => '');
   }
 
   /** 删除光标后 length 个字符（Backward 指光标后） */

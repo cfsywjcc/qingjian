@@ -141,7 +141,7 @@ export function fireKey(k: KeyDef): void {
       ImeSession.inputSym(k.data);
       break;
     case KeyAct.PAIR:
-      ImeSession.insertPair(k.data);
+      ImeSession.inputPair(k.data);
       break;
     case KeyAct.NONE:
       // 行首标签这类无动作键：点了什么也不做（之前误并进 toggleShift）
@@ -267,7 +267,7 @@ export function qwertyRows(chinese: boolean = true): KeyDef[][] {
 
 /** 26 键与注音共用的底行：符 / 123 / ，空格 。/ 中 / ⏎；英文态为 !?# / 123 / , 空格 . / 中 / ⏎ */
 function mainBottomRow(chinese: boolean = true): KeyDef[] {
-  const symbolKey = KeyDef.fixed(KeyAct.SYMBOL, '', chinese ? '符' : '!?#', KeyStyle.FN, 32, 0.8);
+  const symbolKey = KeyDef.fixed(KeyAct.SYMBOL, '', '符', KeyStyle.FN, 32, 0.8);
   const numberKey = KeyDef.fixed(KeyAct.NUMBER, '', '123', KeyStyle.FN, 44, 0.78);
   const spaceKey = KeyDef.flex(KeyAct.SPACE, '', '青简', KeyStyle.NORMAL, 1, 0.82);
   const chineseKey = KeyDef.fixed(KeyAct.CHINESE, '', '', KeyStyle.FN, 42);

@@ -232,7 +232,15 @@ struct ImePanel {
           FloatBar({ bottom: true })
         }
       } else if (this.mode === ImeState.MODE_SYMBOL) {
-        SymbolPanel()
+        // 符号面板也接候选条：算式 / 码点组字与邮箱、算式补全的候选照常显示，不锁定时上屏一个就回键盘
+        Column() {
+          if (this.hasComposition || this.hasCandidates) {
+            CandidateBar()
+          }
+          SymbolPanel()
+        }
+        .width('100%')
+        .layoutWeight(1)
       } else if (this.mode === ImeState.MODE_EXPAND) {
         CandidateExpand()
       } else if (this.mode === ImeState.MODE_EMOJI) {

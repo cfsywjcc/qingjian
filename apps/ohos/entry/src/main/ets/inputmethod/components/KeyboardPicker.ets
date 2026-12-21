@@ -1,5 +1,5 @@
 /**
- * 输入方式（原型 K14）：5 列键帽，当前方案品牌描边 + 浅底 + 右上对勾。
+ * 输入方式（原型 K14）：5 列键帽，当前方案只在上角标对勾，不再加描边 / 底色重复强调。
  * 选中即切换方案；26 键 / 九宫格两种形态跟着方案走。末位「手写」不是方案，
  * 是进手写面板（K21）的入口，与 K22 / K23 同一层。
  */
@@ -37,7 +37,6 @@ export struct KeyboardPicker {
   @StorageLink(ImeState.SCHEME) scheme: string = 'pinyin26';
   @StorageProp(ImeState.MODE) mode: string = ImeState.MODE_QWERTY;
   @StorageProp(ImeState.PAL_KEY) palKey: string = '#FFFFFF';
-  @StorageProp(ImeState.PAL_PRESSED) palPressed: string = '#D3D7CC';
   @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
   @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
   @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
@@ -86,10 +85,9 @@ export struct KeyboardPicker {
                   .borderRadius(7)
                   .border({
                     width: 1.5,
-                    color: this.isOn(item) ? this.palBrand : this.palText
+                    color: this.palText
                   })
-                  .backgroundColor(this.isOn(item)
-                    ? this.palPressed : Color.Transparent)
+                  .backgroundColor(Color.Transparent)
                   .justifyContent(FlexAlign.Center)
 
                   if (this.isOn(item)) {

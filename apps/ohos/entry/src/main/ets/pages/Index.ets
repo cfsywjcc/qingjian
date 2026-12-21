@@ -981,16 +981,10 @@ struct SettingsHome {
       Column() {
         // 状态卡
         Row({ space: 14 }) {
-          Row({ space: 2 }) {
-            Column().width(4).height(15).borderRadius(1).backgroundColor($r('app.color.set_on_brand'))
-            Column().width(4).height(15).borderRadius(1).backgroundColor($r('app.color.set_on_brand'))
-          }
-          .width(44)
-          .height(44)
-          .borderRadius(11)
-          .backgroundColor($r('app.color.set_brand'))
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
+          Image($r('app.media.startIcon'))
+            .width(44)
+            .height(44)
+            .borderRadius(11)
 
           Column() {
             Text(this.imeStatusTitle)

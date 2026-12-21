@@ -30,6 +30,10 @@ const CODE_DEL: number = 2055;
 const CODE_GRAVE: number = 2056;
 const CODE_MINUS: number = 2057;
 const CODE_EQUALS: number = 2058;
+const CODE_LEFT_BRACKET: number = 2059;
+const CODE_RIGHT_BRACKET: number = 2060;
+const CODE_SEMICOLON: number = 2062;
+const CODE_SLASH: number = 2064;
 const CODE_PLUS: number = 2066;
 const CODE_PAGE_UP: number = 2068;
 const CODE_PAGE_DOWN: number = 2069;
@@ -57,6 +61,16 @@ const PUNCT_BY_CODE: Map<number, string[]> = new Map<number, string[]>([
   [2064, ['/', '?']],   // SLASH
   [2065, ['@', '@']],   // AT
   [2066, ['+', '+']]    // PLUS
+]);
+
+/** 大千注音占用的符号键：这些键在注音中文态下是注音符号（`-` ㄦ、`;` ㄤ、`,` ㄝ、`.` ㄡ、`/` ㄥ），
+ *  不再当标点或翻页（同 Core `zhuyin::layout::map_key` 与桌面端约定） */
+const ZHUYIN_PUNCT_BY_CODE: Map<number, string> = new Map<number, string>([
+  [2043, ','],   // COMMA → ㄝ
+  [2044, '.'],   // PERIOD → ㄡ
+  [2057, '-'],   // MINUS → ㄦ
+  [2062, ';'],   // SEMICOLON → ㄤ
+  [2064, '/']    // SLASH → ㄥ
 ]);
 
 /** 数字键 Shift 出的符号（标准美式布局）：1 ! 2 @ 3 # 4 $ 5 % 6 ^ 7 & 8 * 9 ( 0 ) */
@@ -154,6 +168,16 @@ export class PhysicalKeys {
       && !(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false);
   }
 
+  /** 方案选了注音大千：翻页键改用 [ ]（减号在注音里要用来打 ㄦ） */
+  private static zhuyinScheme(): boolean {
+    return (AppStorage.get<string>(ImeState.SCHEME) ?? '') === 'zhuyin';
+  }
+
+  /** 注音中文态：数字与 - ; , . / 都是大千注音键，不再选词 / 当标点 / 翻页 */
+  private static zhuyinInput(): boolean {
+    return PhysicalKeys.zhuyinScheme() && (AppStorage.get<boolean>(ImeState.CHINESE) ?? true);
+  }
+
   private static candidatesTotal(): number {
     return (AppStorage.get<string[]>(ImeState.CANDIDATE_KEY) ?? []).length;
   }
@@ -243,6 +267,10 @@ export class PhysicalKeys {
           return PhysicalKeys.act(PhyAction.PUNCT, shifted);
         }
       }
+      // 大千注音：数字键是注音符号 / 声调（1 ㄅ、6 ˊ …），全部交进组句，不当选词键
+      if (PhysicalKeys.zhuyinInput()) {
+        return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
+      }
       // 组字中、或桌面候选窗里有候选（含上屏后的联想词）时 1-9 选候选；否则照常上数字。
       // 联想词是在上屏之后出现的（这时没有组字），只按 hasComposition 判会让数字永远选不中它们。
       if (code !== CODE_DIGIT_0
@@ -258,13 +286,16 @@ export class PhysicalKeys {
       }
       return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
     }
-    // 减号 / 等于号翻页（对齐参考工程 inputMethod-ohos 的 2057/2058）：
-    // 桌面候选窗有候选列表时，- 上一页、= 下一页；DOWN 记进 heldKeys 让 UP 成对消费。
-    // Shift 按下的 _ / + 是符号，不翻页。非桌面形态或没有候选列表时不当翻页——落回下面的标点分支照常输出。
-    if (code === CODE_MINUS || code === CODE_EQUALS) {
+    // 翻页键：一般方案用 - / =（对齐参考工程 inputMethod-ohos 的 2057/2058），
+    // 注音大千改用 [ / ]——减号要留给注音的 ㄦ。
+    // 桌面候选窗有候选列表时，前一键上一页、后一键下一页；DOWN 记进 heldKeys 让 UP 成对消费。
+    // Shift 按下的 _ / +（或 { / }）是符号，不翻页。非桌面形态或没有候选列表时不当翻页——落回下面的标点分支照常输出。
+    const pageUpCode = PhysicalKeys.zhuyinScheme() ? CODE_LEFT_BRACKET : CODE_MINUS;
+    const pageDownCode = PhysicalKeys.zhuyinScheme() ? CODE_RIGHT_BRACKET : CODE_EQUALS;
+    if (code === pageUpCode || code === pageDownCode) {
       if (!event.shiftKey && PhysicalKeys.desktop() && PhysicalKeys.hasDesktopList()) {
         PhysicalKeys.heldKeys.add(code);
-        return PhysicalKeys.act(code === CODE_MINUS ? PhyAction.PAGE_UP : PhyAction.PAGE_DOWN);
+        return PhysicalKeys.act(code === pageUpCode ? PhyAction.PAGE_UP : PhyAction.PAGE_DOWN);
       }
     }
     // 标点：优先用 unicodeChar（系统给的最终字符，; → ; 、Shift+; → :）。
@@ -272,6 +303,13 @@ export class PhysicalKeys {
     // 交给 inputPunct：中文态引擎转全角、英文态出英文符号。
     if (code === CODE_COMMA || code === CODE_PERIOD
       || (code >= CODE_GRAVE && code <= CODE_PLUS)) {
+      // 大千注音中文态：- ; , . / 交进注音组句（减号打 ㄦ），不当标点
+      const dachen = PhysicalKeys.zhuyinInput() && !event.shiftKey
+        ? ZHUYIN_PUNCT_BY_CODE.get(code)
+        : undefined;
+      if (dachen !== undefined) {
+        return PhysicalKeys.act(PhyAction.CHAR, dachen);
+      }
       const pair = PUNCT_BY_CODE.get(code);
       let ch = event.unicodeChar > 0 ? String.fromCodePoint(event.unicodeChar) : '';
       if (event.shiftKey && pair !== undefined) {
@@ -382,9 +420,16 @@ export class PhysicalKeys {
         }
         break;
       }
-      case PhyAction.ENTER:
-        ImeSession.enter();
+      case PhyAction.ENTER: {
+        // 桌面候选窗：移过高亮就上屏高亮候选（同空格）；没移过走回车（注音组句中上屏首选）
+        const highlight = PhysicalKeys.desktopHighlight();
+        if (PhysicalKeys.desktop() && highlight >= 0 && PhysicalKeys.hasDesktopList()) {
+          ImeSession.selectCandidate(highlight);
+        } else {
+          ImeSession.enter();
+        }
         break;
+      }
       case PhyAction.BACKSPACE:
         ImeSession.backspace();
         break;

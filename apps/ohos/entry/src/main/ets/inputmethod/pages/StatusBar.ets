@@ -93,14 +93,14 @@ struct StatusBarPage {
         this.cycleScheme();
       })
 
-      // 标点全 / 半角
+      // 标点全 / 半角（固定宽度：全角「，。」与半角「,.」字宽不同，不固定会一点一下变宽）
       Button({ type: ButtonType.Normal, stateEffect: true }) {
         Text(this.fullWidth ? '，。' : ',.')
           .fontSize(13)
           .fontColor(this.fullWidth ? this.palText : this.palGloss)
+          .textAlign(TextAlign.Center)
       }
-      .height(30)
-      .padding({ left: 6, right: 6 })
+      .width(30).height(30)
       .borderRadius(8)
       .backgroundColor(this.fullWidth ? this.palKey : Color.Transparent)
       .onClick((): void => {

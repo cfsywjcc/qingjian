@@ -264,12 +264,15 @@ export struct KeyCap {
     Stack({ alignContent: Alignment.Center }) {
       // 主内容：中英键（两行叠放）/ 图标 / 文本
       if (this.k.act === KeyAct.CHINESE) {
-        Column() {
+        // 当前语言大字、另一种语言小字，切到英文时大小互换
+        Column({ space: 1 }) {
           Text('中')
-            .fontSize(16)
-            .fontColor(this.chinese ? this.palBrand : this.palText)
+            .fontSize(this.chinese ? 16 : 9)
+            .fontWeight(this.chinese ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.chinese ? this.palBrand : this.palGloss)
           Text('英')
-            .fontSize(10)
+            .fontSize(this.chinese ? 9 : 16)
+            .fontWeight(!this.chinese ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(!this.chinese ? this.palBrand : this.palGloss)
         }
         .alignItems(HorizontalAlign.Center)
