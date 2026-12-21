@@ -6,16 +6,22 @@
  * 试打框可直接验证输入法。
  */
 import { abilityAccessCtrl, bundleManager, common, Context, Want } from '@kit.AbilityKit';
-import { inputMethod, InputMethodListDialog } from '@kit.IMEKit';
+import { inputMethod } from '@kit.IMEKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
+import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeState } from '../inputmethod/model/ImeState';
-import { jNum } from '../inputmethod/model/Json';
+import { DeviceKind } from '../inputmethod/model/DeviceKind';
 import { SettingsNav } from '../settings/SettingsNav';
 import { VocabView } from '../settings/VocabView';
 import { PrivacyPolicyView } from '../settings/PrivacyPage';
 import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
+
+/** 记录是否已经用系统授权框申请过麦克风权限：之后每次点击改用设置弹窗，保证每次都能弹出授权界面 */
+PersistentStorage.persistProp('qingjianMicAsked', false);
 
 /** 学习语言选项（与 Core 的 learning_languages 一致） */
 const LEARNING_LANGUAGES: string[][] = [
@@ -60,6 +66,22 @@ interface VocabWord {
   count: number;
   level: string;
   fresh: boolean;
+  known: boolean;
+}
+
+/** statsDetail 里的最近 30 天柱状图数据（qingjian-shell store::stats::day） */
+interface StatsDayJson {
+  date: string;
+  hanzi: number;
+}
+
+/** 首页统计卡需要的 statsDetail 字段（完整字段见 DataPages.ets） */
+interface StatsDetailHomeJson {
+  today: StatsCount;
+  recent: StatsCount;
+  days: StatsDayJson[];
+  first_choice_rate: number | null;
+  keys_per_hanzi: number | null;
 }
 
 class SettingsRow {
@@ -91,6 +113,13 @@ struct SettingsHome {
   @State perKey: string = '—';
   /** 首页「最近见过的生词」 */
   @State vocab: VocabWord[] = [];
+  /** 首页统计卡最近 30 天柱状图（归一化到 0–1） */
+  @State bars: number[] = [];
+  /** 学习语言选「不显示」时不展示生词入口 */
+  @State langOff: boolean = false;
+  /** 麦克风权限当前是否已授权；micAsked 记是否已用系统授权框申请过 */
+  @State micGranted: boolean = false;
+  @StorageLink('qingjianMicAsked') micAsked: boolean = false;
   /** 设置主页各行的当前值 */
   @State schemeName: string = '拼音 26 键';
   @State kbHeight: string = '100%';
@@ -111,11 +140,9 @@ struct SettingsHome {
   @State showLangPicker: boolean = false;
   /** 是否已同意隐私政策（首次启动先看政策，同意后才进主界面） */
   @State privacyAgreed: boolean = false;
-
-  private imePicker: CustomDialogController = new CustomDialogController({
-    builder: InputMethodListDialog(),
-    autoCancel: true
-  });
+  /** 请求扩展刷新快照后的轮询计时器 */
+  private snapshotTimer: number = -1;
+  private snapshotBase: number = -1;
 
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext() as Context;
@@ -127,16 +154,20 @@ struct SettingsHome {
     this.enterApp(ctx);
   }
 
-  /** 同意隐私政策后（或本来已同意）进入主界面：初始化会话、申请麦克风权限、读快照 */
+  /** 同意隐私政策后（或本来已同意）进入主界面：初始化会话、读快照 */
   private enterApp(ctx: Context): void {
     // 设置页与输入法面板共用一份键位状态
     if (AppStorage.get<string>(ImeState.MODE) === undefined) {
       ImeSession.init();
     }
-    this.requestMicPermission(ctx);
     // 共享目录只做文件中转：先读扩展写来的状态快照（设置/统计/生词本/词库）
     ImeTransfer.hydrateSettings();
     this.refresh();
+    // 共享目录探测是异步的：冷启动时首帧可能还没拿到目录，探测结束后补读一次并请求扩展刷新
+    void ImeShare.init(ctx).then((): void => {
+      this.refresh();
+      this.requestSnapshotRefresh();
+    });
   }
 
   /** 点「同意并继续」：记录同意并进入主界面 */
@@ -177,24 +208,98 @@ struct SettingsHome {
       return;
     }
     this.refresh();
+    this.requestSnapshotRefresh();
   }
 
-  /** 语音输入要麦克风权限：没授权就弹系统授权框，已授权时系统直接返回不打扰 */
-  private requestMicPermission(ctx: Context): void {
+  aboutToDisappear(): void {
+    if (this.snapshotTimer !== -1) {
+      clearTimeout(this.snapshotTimer);
+      this.snapshotTimer = -1;
+    }
+  }
+
+  /** 读当前麦克风权限状态 */
+  private refreshMicState(): void {
     try {
       const atManager = abilityAccessCtrl.createAtManager();
       const info = bundleManager.getBundleInfoForSelfSync(
         bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
       const status = atManager.checkAccessTokenSync(info.appInfo.accessTokenId, 'ohos.permission.MICROPHONE');
-      if (status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
-        return;
-      }
-      atManager.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']).catch((): void => {
-        // 用户拒绝时语音入口仍给提示，不崩
-      });
+      this.micGranted = status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
     } catch (err) {
-      // 权限检查失败不挡首页
+      this.micGranted = false;
     }
+  }
+
+  /** 点录音权限按钮：首次用系统授权框申请，之后每次点都拉起权限设置弹窗，保证每次点击都有授权界面 */
+  private async requestMic(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const atManager = abilityAccessCtrl.createAtManager();
+    try {
+      let granted = false;
+      if (!this.micGranted && !this.micAsked) {
+        this.micAsked = true;
+        const data = await atManager.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+        granted = data.authResults[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+      } else {
+        const data = await atManager.requestPermissionOnSetting(ctx, ['ohos.permission.MICROPHONE']);
+        granted = data[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+      }
+      this.micGranted = granted;
+      this.toast(granted ? '已授权' : '未授权，可再次点击申请或在系统设置中开启');
+    } catch (err) {
+      // 设置弹窗打不开时退回系统授权框，避免按钮点了没反应
+      try {
+        this.micAsked = true;
+        const data = await atManager.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+        const granted = data.authResults[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+        this.micGranted = granted;
+        this.toast(granted ? '已授权' : '未授权，可再次点击申请');
+      } catch (inner) {
+        this.toast('申请权限失败，请到系统设置中开启麦克风权限');
+      }
+    }
+  }
+
+  /** 页内 toast */
+  private toast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (err) {
+      // 页面未挂载时忽略
+    }
+  }
+
+  /** 主应用请求扩展刷新状态快照，并短暂轮询等新快照写入（扩展没运行时就留在请求队列里） */
+  private requestSnapshotRefresh(): void {
+    if (ImeEngine.extension || !ImeShare.isUsable()) {
+      return;
+    }
+    const state = ImeTransfer.readState();
+    this.snapshotBase = state === null ? 0 : state.at;
+    if (!ImeTransfer.requestRefresh()) {
+      return;
+    }
+    this.pollSnapshot(0);
+  }
+
+  private pollSnapshot(attempt: number): void {
+    if (this.snapshotTimer !== -1) {
+      clearTimeout(this.snapshotTimer);
+      this.snapshotTimer = -1;
+    }
+    const state = ImeTransfer.readState();
+    if (state !== null && state.at > this.snapshotBase) {
+      this.refresh();
+      return;
+    }
+    if (attempt >= 8) {
+      return;
+    }
+    this.snapshotTimer = setTimeout((): void => {
+      this.snapshotTimer = -1;
+      this.pollSnapshot(attempt + 1);
+    }, 200);
   }
 
   /** 学习语言代码 → 界面名 */
@@ -207,33 +312,67 @@ struct SettingsHome {
   private refresh(): void {
     ImeTransfer.hydrateSettings();
     const state = ImeTransfer.readState();
+    this.langCode = ImePrefs.learningLanguage();
+    this.langName = this.langLabel(this.langCode);
+    this.langOff = this.langCode === 'off';
     if (state !== null) {
+      let snapshotLang = '';
+      if (state.settings !== undefined) {
+        const rawObj = (state.settings as Record<string, object>)['learningLanguage'];
+        if (rawObj !== undefined && rawObj !== null) {
+          snapshotLang = `${rawObj}`;
+        }
+      }
       if (state.stats !== undefined) {
         const s = state.stats as StatsSummary;
         this.todayHanzi = s.today?.hanzi ?? 0;
         this.todayEnglish = s.today?.english ?? 0;
         this.recentHanzi = s.recent?.hanzi ?? 0;
+      } else {
+        this.todayHanzi = 0;
+        this.todayEnglish = 0;
+        this.recentHanzi = 0;
       }
       if (state.statsDetail !== undefined) {
-        const d = state.statsDetail as Record<string, object>;
-        const rate = jNum(d['first_choice_rate'], -1);
+        const d = state.statsDetail as StatsDetailHomeJson;
+        const rate = d.first_choice_rate ?? -1;
         this.firstRate = rate >= 0 ? `${Math.round(rate * 100)}%` : '—';
-        const keys = jNum(d['keys_per_hanzi'], -1);
+        const keys = d.keys_per_hanzi ?? -1;
         this.perKey = keys >= 0 ? keys.toFixed(1) : '—';
+        // 最近 30 天柱状图：按峰值归一化，最后一根（今天）用品牌色
+        const days: StatsDayJson[] = d.days ?? [];
+        let peak = 0;
+        for (const day of days) {
+          peak = Math.max(peak, day.hanzi);
+        }
+        this.bars = days.map((day: StatsDayJson): number => peak > 0 ? day.hanzi / peak : 0);
+      } else {
+        this.firstRate = '—';
+        this.perKey = '—';
+        this.bars = [];
       }
-      if (state.vocab !== undefined) {
+      if (state.vocab !== undefined && (snapshotLang.length === 0 || snapshotLang === this.langCode)) {
         const page = state.vocab as Record<string, object>;
         const words = page['words'];
         if (Array.isArray(words)) {
           const list: VocabWord[] = [];
           for (const raw of words as RawVocabWord[]) {
-            list.push({ text: raw.word, gloss: raw.source, count: raw.seen, level: raw.level, fresh: raw.fresh });
+            list.push({
+              text: raw.word,
+              gloss: raw.source,
+              count: raw.seen,
+              level: raw.level,
+              fresh: raw.fresh,
+              known: raw.known
+            });
             if (list.length >= 3) {
               break;
             }
           }
           this.vocab = list;
         }
+      } else {
+        this.vocab = [];
       }
       if (state.dicts !== undefined) {
         const dicts = state.dicts as Record<string, object>;
@@ -242,6 +381,14 @@ struct SettingsHome {
           this.dictCount = imported.length > 0 ? `${imported.length} 本` : '';
         }
       }
+    } else {
+      this.todayHanzi = 0;
+      this.todayEnglish = 0;
+      this.recentHanzi = 0;
+      this.firstRate = '—';
+      this.perKey = '—';
+      this.bars = [];
+      this.vocab = [];
     }
     // 各行的值
     const scheme = ImePrefs.scheme();
@@ -250,8 +397,6 @@ struct SettingsHome {
         : scheme === 'japanese' ? '日语罗马音' : '拼音 26 键';
     this.kbHeight = `${Math.round(ImePrefs.keyboardScale() * 100)}%`;
     this.themeName = ImePrefs.theme() === 'qingjian' ? '青简绿' : ImePrefs.theme();
-    this.langCode = ImePrefs.learningLanguage();
-    this.langName = this.langLabel(this.langCode);
     this.voiceState = ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
     let clip = `最多 ${ImePrefs.clipboardLimit()} 条`;
     if (state !== null && state.clipboardCount !== undefined) {
@@ -266,6 +411,7 @@ struct SettingsHome {
       // 保持缺省
     }
     this.refreshImeState();
+    this.refreshMicState();
   }
 
   /** 当前输入法是不是青简、有没有启用（系统 inputMethod 查询；取不到按未启用） */
@@ -322,25 +468,41 @@ struct SettingsHome {
     return id.indexOf('qingjian') >= 0 || name.indexOf('qingjian') >= 0;
   }
 
-  /** 状态卡按钮：已启用就弹输入法列表切换，未启用就去系统输入法设置 */
-  private onStatusAction(): void {
-    if (this.imeEnabled) {
-      this.imePicker.open();
-      return;
-    }
+  /** 打开华为系统设置里的输入法页（手机是 set_input，2in1 是 pc_keyboard） */
+  private openSettingsImePage(): void {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const element = inputMethod.getSystemInputMethodConfigAbility();
+      const uri = deviceInfo.deviceType === '2in1' ? 'pc_keyboard' : 'set_input';
       const want: Want = {
-        bundleName: element.bundleName,
-        abilityName: element.abilityName,
-        moduleName: element.moduleName
+        bundleName: 'com.huawei.hmos.settings',
+        abilityName: 'com.huawei.hmos.settings.MainAbility',
+        uri: uri
       };
       ctx.startAbility(want).catch((): void => {
-        this.imePicker.open();
+        this.toast('无法打开系统输入法设置');
       });
     } catch (err) {
-      this.imePicker.open();
+      this.toast('无法打开系统输入法设置');
+    }
+  }
+
+  /** 开源鸿蒙设备：用系统输入法接口拉起可选输入法列表，失败再退回系统设置页 */
+  private showOptionalInputMethods(): void {
+    try {
+      inputMethod.getSetting().showOptionalInputMethods().catch((): void => {
+        this.openSettingsImePage();
+      });
+    } catch (err) {
+      this.openSettingsImePage();
+    }
+  }
+
+  /** 切换输入法：华为设备跳系统设置，其它设备走开源鸿蒙的可选输入法接口 */
+  private switchInputMethod(): void {
+    if (DeviceKind.isHuawei()) {
+      this.openSettingsImePage();
+    } else {
+      this.showOptionalInputMethods();
     }
   }
 
@@ -355,8 +517,87 @@ struct SettingsHome {
 
   // ---------- 首页 ----------
 
-  private barH(h: number): number {
-    return h;
+  /** 千位分隔：12,345（同安卓首页字数写法） */
+  private formatCount(value: number): string {
+    const text = `${value}`;
+    let out = '';
+    let count = 0;
+    for (let i = text.length - 1; i >= 0; i--) {
+      out = text.charAt(i) + out;
+      count++;
+      if (count % 3 === 0 && i > 0) {
+        out = ',' + out;
+      }
+    }
+    return out;
+  }
+
+  /** 首页顶部：录音权限申请 + 切换输入法（参考简单输入法首页的入口按钮） */
+  @Builder
+  setupCard() {
+    Column() {
+      Row({ space: 12 }) {
+        Column() {
+          Text('录音权限')
+            .fontSize(16)
+            .fontColor($r('app.color.set_text'))
+          Text(this.micGranted ? '已授权，语音输入可以使用麦克风' : '语音输入需要麦克风权限，点击右侧申请')
+            .fontSize(12)
+            .fontColor($r('app.color.set_sub'))
+            .margin({ top: 3 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Text(this.micGranted ? '重新申请' : '申请权限')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.set_brand'))
+          .backgroundColor($r('app.color.set_fill'))
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .onClick((): void => {
+            void this.requestMic();
+          })
+      }
+      .width('100%')
+      .padding(14)
+      .alignItems(VerticalAlign.Center)
+
+      Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 14, right: 14 })
+
+      Row({ space: 12 }) {
+        Column() {
+          Text('切换输入法')
+            .fontSize(16)
+            .fontColor($r('app.color.set_text'))
+          Text(`${this.imeStatusTitle} · ${this.imeStatusNote}`)
+            .fontSize(12)
+            .fontColor($r('app.color.set_sub'))
+            .margin({ top: 3 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Text(this.imeAction)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.set_brand'))
+          .backgroundColor($r('app.color.set_fill'))
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .onClick((): void => {
+            this.switchInputMethod();
+          })
+      }
+      .width('100%')
+      .padding(14)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.set_card'))
+    .borderRadius(14)
+    .margin({ bottom: 14 })
   }
 
   @Builder
@@ -377,11 +618,11 @@ struct SettingsHome {
       .width('100%')
 
       Row({ space: 6 }) {
-        Text(`${this.todayHanzi}`)
+        Text(this.formatCount(this.todayHanzi))
           .fontSize(40)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.set_text'))
-        Text(`字 · 英文 ${this.todayEnglish} 词`)
+        Text(`字 · 英文 ${this.formatCount(this.todayEnglish)} 词`)
           .fontSize(13)
           .fontColor($r('app.color.set_sub'))
           .margin({ bottom: 7 })
@@ -390,12 +631,32 @@ struct SettingsHome {
       .alignItems(VerticalAlign.Bottom)
       .margin({ top: 2 })
 
+      // 最近 30 天柱状图（同安卓首页统计卡）
+      if (this.bars.length > 0) {
+        Row({ space: 2 }) {
+          ForEach(this.bars, (h: number, index: number) => {
+            Column()
+              .layoutWeight(1)
+              .height(Math.max(2, 42 * Math.min(1, h)))
+              .borderRadius(2)
+              .backgroundColor(index === this.bars.length - 1
+                ? $r('app.color.set_brand') : $r('app.color.set_chart'))
+          }, (h: number, index: number) => `home_bar_${index}_${Math.round(h * 100)}`)
+        }
+        .width('100%')
+        .height(44)
+        .alignItems(VerticalAlign.Bottom)
+        .margin({ top: 12 })
+      }
+
+      Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ top: 12 })
+
       Row() {
         Column() {
           Text('近 7 天')
             .fontSize(12)
             .fontColor($r('app.color.set_sub'))
-          Text(`${this.recentHanzi} 字`)
+          Text(`${this.formatCount(this.recentHanzi)} 字`)
             .fontSize(15)
             .fontColor($r('app.color.set_text'))
             .margin({ top: 2 })
@@ -428,7 +689,7 @@ struct SettingsHome {
         .layoutWeight(1)
       }
       .width('100%')
-      .margin({ top: 10 })
+      .margin({ top: 12 })
     }
     .width('100%')
     .padding(16)
@@ -438,77 +699,97 @@ struct SettingsHome {
 
   @Builder
   vocabPeek() {
-    Column() {
-      Row() {
-        Text('最近见过的生词')
-          .fontSize(14)
-          .fontColor($r('app.color.set_sub'))
-        Blank()
-        Text('生词本')
-          .fontSize(15)
-          .fontColor($r('app.color.set_brand'))
-          .onClick((): void => {
-            this.tab = 1;
-          })
-      }
-      .width('100%')
-      .padding({ bottom: 8 })
-
+    if (!this.langOff) {
       Column() {
-        if (this.vocab.length === 0) {
-          Text('还没有生词')
-            .fontSize(13)
-            .fontColor($r('app.color.set_faint'))
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .padding(14)
+        Row() {
+          Text('最近见过的生词')
+            .fontSize(14)
+            .fontColor($r('app.color.set_sub'))
+          Blank()
+          Text('生词本')
+            .fontSize(15)
+            .fontColor($r('app.color.set_brand'))
+            .onClick((): void => {
+              this.tab = 1;
+            })
         }
-        ForEach(this.vocab, (w: VocabWord, index: number) => {
-          Row() {
-            Column() {
-              Row({ space: 6 }) {
-                Text(w.text)
-                  .fontSize(17)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.set_text'))
-                Text(w.gloss)
-                  .fontSize(14)
-                  .fontColor($r('app.color.set_sub'))
-                  .maxLines(1)
-                  .layoutWeight(1)
-              }
-              Text(`看到 ${w.count} 次`)
-                .fontSize(12)
-                .fontColor($r('app.color.set_faint'))
-                .margin({ top: 3 })
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
+        .width('100%')
+        .padding({ bottom: 8 })
 
-            if (w.fresh) {
-              Text('生词')
-                .fontSize(12)
-                .fontColor($r('app.color.set_fresh'))
-                .backgroundColor($r('app.color.set_fresh_soft'))
-                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .borderRadius(6)
-            }
+        Column() {
+          if (this.vocab.length === 0) {
+            Text('还没有生词\n打字时候选旁的译词会记到这里')
+              .fontSize(13)
+              .fontColor($r('app.color.set_sub'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .lineHeight(20)
+              .padding(14)
           }
-          .width('100%')
-          .padding({ top: 10, bottom: 10 })
-          .border({
-            width: { top: index === 0 ? 0 : 0.5 },
-            color: $r('app.color.set_line')
-          })
-          .alignItems(VerticalAlign.Top)
-        }, (w: VocabWord) => `peek_${w.text}`)
+          ForEach(this.vocab, (w: VocabWord, index: number) => {
+            Row() {
+              Column() {
+                Row({ space: 6 }) {
+                  Text(w.text)
+                    .fontSize(17)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor($r('app.color.set_text'))
+                  if (w.gloss.length > 0) {
+                    Text(w.gloss)
+                      .fontSize(14)
+                      .fontColor($r('app.color.set_sub'))
+                      .maxLines(1)
+                      .layoutWeight(1)
+                  }
+                }
+                Text(`看到 ${w.count} 次`)
+                  .fontSize(12)
+                  .fontColor($r('app.color.set_sub'))
+                  .margin({ top: 3 })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              if (w.known) {
+                Text('认识')
+                  .fontSize(12)
+                  .fontColor($r('app.color.set_brand'))
+                  .backgroundColor($r('app.color.set_brand_soft'))
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(6)
+              } else if (w.fresh) {
+                Text('生词')
+                  .fontSize(12)
+                  .fontColor($r('app.color.set_fresh'))
+                  .backgroundColor($r('app.color.set_fresh_soft'))
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(6)
+              } else {
+                Text('眼熟')
+                  .fontSize(12)
+                  .fontColor($r('app.color.set_sub'))
+                  .backgroundColor($r('app.color.set_fill'))
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(6)
+              }
+            }
+            .width('100%')
+            .padding({ top: 10, bottom: 10 })
+            .border({
+              width: { top: index === 0 ? 0 : 0.5 },
+              color: $r('app.color.set_line')
+            })
+            .alignItems(VerticalAlign.Top)
+          }, (w: VocabWord) => `peek_${w.text}_${w.count}`)
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14 })
+        .backgroundColor($r('app.color.set_card'))
+        .borderRadius(12)
       }
       .width('100%')
-      .padding({ left: 14, right: 14 })
-      .backgroundColor($r('app.color.set_card'))
-      .borderRadius(12)
+      .margin({ top: 14 })
     }
-    .width('100%')
   }
 
   @Builder
@@ -732,7 +1013,7 @@ struct SettingsHome {
             .padding({ left: 14, right: 14, top: 7, bottom: 7 })
             .borderRadius(16)
             .onClick((): void => {
-              this.onStatusAction();
+              this.switchInputMethod();
             })
         }
         .width('100%')
@@ -819,6 +1100,9 @@ struct SettingsHome {
       this.navStack = [];
       this.subPage = '';
       this.refresh();
+      if (index === 0) {
+        this.requestSnapshotRefresh();
+      }
     })
   }
 
@@ -854,6 +1138,7 @@ struct SettingsHome {
         if (this.tab === 0) {
           Scroll() {
             Column() {
+              this.setupCard()
               this.statCard()
               this.vocabPeek()
               this.tryBox()

@@ -53,7 +53,7 @@ apps/ohos/
 - 流程：
   1. 主应用设置页修改设置 → 更新本端 prefs 显示并 `ImeTransfer.publishSettings()` 把设置快照合并写进 `main-to-ime.json`；同时广播 `qingjian.settings_changed` 让运行中的扩展立即同步。
   2. 扩展在 `ImeDataSync.sync(context)`（onCreate）及收到设置广播/`inputStart` 时消费 `main-to-ime.json`：应用设置补丁到 `ImePrefs`、执行命令（导出、清空学习数据、清空剪贴板、删除词库、生词本改词等）、写回 `ime-to-main.json`。
-  3. 主应用打开页面时读取 `ime-to-main.json` 刷新设置值/统计/生词本/词库/导出状态；需要导出时写导出命令，扩展生成到 `export/` 后主应用再复制到用户目录。
+  3. 主应用打开页面时读取 `ime-to-main.json` 刷新设置值/统计/生词本/词库/导出状态；共享目录探测（`ImeShare.init`）是异步的，页面等探测结束后补读一次，并写 `refresh` 命令（扩展运行中会立刻回写新快照，没运行就留在队列里等下次唤起输入法）。生词本查询 / 改动命令回写时带 `vocabKey`（language|search|filter|level），主应用据此判断快照里的 `vocabPage` 是否对应当前筛选；需要导出时写导出命令，扩展生成到 `export/` 后主应用再复制到用户目录。
 - 设置同步是幂等合并：`settings` 里只放发生变化的键或完整快照均可，扩展按字段覆盖；扩展应用远端设置时置 `ImePrefs.applyingRemote`，避免再次回写形成循环。
 
 ## 设置功能对照（扩展已实现 → 主应用）

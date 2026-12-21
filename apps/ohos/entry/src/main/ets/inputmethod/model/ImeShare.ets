@@ -15,11 +15,23 @@ const DATA_GROUP_ID = 'qingjian';
 export class ImeShare {
   private static dir: string = '';
   private static workRoot: string = '';
+  /** 探测是否已经结束（不管共享目录是否可用）；主应用页面靠它决定何时读快照 */
+  private static probed: boolean = false;
+  /** 进程内只探测一次：EntryAbility 与页面同时调 init 时复用同一个 Promise */
+  private static pending: Promise<void> | null = null;
 
   /** onCreate 里调一次（异步探测共享沙箱）：拿到目录后再试写一次探针，确认真的可读写 */
-  public static async init(context: Context): Promise<void> {
+  public static init(context: Context): Promise<void> {
+    if (ImeShare.pending === null) {
+      ImeShare.pending = ImeShare.probeGroup(context);
+    }
+    return ImeShare.pending;
+  }
+
+  private static async probeGroup(context: Context): Promise<void> {
     ImeShare.workRoot = context.filesDir;
     ImeShare.dir = '';
+    ImeShare.probed = true;
     try {
       const dir = await context.getGroupDir(DATA_GROUP_ID);
       if (dir !== undefined && dir !== null && dir.length > 0 && ImeShare.probe(dir)) {
@@ -28,6 +40,11 @@ export class ImeShare {
     } catch (err) {
       ImeShare.dir = '';
     }
+  }
+
+  /** 共享目录探测是否已经结束 */
+  public static ready(): boolean {
+    return ImeShare.probed;
   }
 
   /** 试写一次探针文件，确认共享目录不是只返回了路径却写不进去 */

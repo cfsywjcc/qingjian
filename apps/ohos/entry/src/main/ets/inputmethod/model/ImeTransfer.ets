@@ -34,6 +34,7 @@ interface CommandOutcome {
   message: string;
   exportInfo?: TransferExportJson;
   vocabPage?: object;
+  vocabKey?: string;
 }
 
 interface DictPageLike {
@@ -124,6 +125,11 @@ export class ImeTransfer {
     if (state === null || state.settings === undefined) {
       return false;
     }
+    // 本端还有没被扩展消费的设置补丁时，快照里的设置是旧的，别覆盖本地刚改的值
+    const pending = ImeTransfer.readRequest();
+    if (pending !== null && pending.settings !== undefined && pending.seq > state.seq) {
+      return false;
+    }
     ImePrefs.applySnapshot(state.settings);
     return true;
   }
@@ -187,6 +193,26 @@ export class ImeTransfer {
     return ok;
   }
 
+  /** 主应用：请求扩展刷新状态快照（统计 / 生词本 / 词库）；已有待处理的 refresh 就不重复加 */
+  public static requestRefresh(): boolean {
+    const existing = ImeTransfer.readRequest();
+    if (existing !== null && existing.commands !== undefined) {
+      for (const cmd of existing.commands) {
+        if (cmd.op === 'refresh') {
+          try {
+            commonEventManager.publish('qingjian.settings_changed', (): void => {
+            });
+          } catch (err) {
+            // 广播失败只影响即时执行，下次 inputStart 仍会消费
+          }
+          return true;
+        }
+      }
+    }
+    const cmd: TransferCommandJson = { id: Date.now(), op: 'refresh' };
+    return ImeTransfer.sendCommand(cmd);
+  }
+
   /** 扩展：消费 outbox 请求（应用设置、执行命令），写回状态快照并确认删除请求 */
   public static consume(): boolean {
     const path = ImeShare.outboxPath();
@@ -205,6 +231,7 @@ export class ImeTransfer {
     let lastResult = '';
     let exportInfo: TransferExportJson | undefined = undefined;
     let vocabPage: object | undefined = undefined;
+    let vocabKey: string | undefined = undefined;
     if (request.commands !== undefined) {
       for (const cmd of request.commands) {
         const outcome = ImeTransfer.execute(cmd);
@@ -219,11 +246,14 @@ export class ImeTransfer {
         if (outcome.vocabPage !== undefined) {
           vocabPage = outcome.vocabPage;
         }
+        if (outcome.vocabKey !== undefined) {
+          vocabKey = outcome.vocabKey;
+        }
       }
     }
     ImeTransfer.lastSeq = request.seq;
     const prev = ImeTransfer.readState();
-    const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, vocabPage);
+    const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, vocabPage, vocabKey);
     ImeTransfer.writeText(ImeShare.inboxPath(), JSON.stringify(state));
     // 确认后删除 outbox；期间如果主应用又写了新请求（seq 变了）就留着下次消费
     const again = ImeTransfer.readRequest();
@@ -245,7 +275,7 @@ export class ImeTransfer {
       return;
     }
     const prev = ImeTransfer.readState();
-    const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, undefined);
+    const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, undefined, undefined);
     ImeTransfer.writeText(path, JSON.stringify(state));
   }
 
@@ -300,7 +330,7 @@ export class ImeTransfer {
       return;
     }
     const prev = ImeTransfer.readState();
-    const state = ImeTransfer.buildState(prev, info.message, 'backup', info.message, undefined, undefined);
+    const state = ImeTransfer.buildState(prev, info.message, 'backup', info.message, undefined, undefined, undefined);
     state.backup = info;
     ImeTransfer.writeText(path, JSON.stringify(state));
   }
@@ -311,7 +341,7 @@ export class ImeTransfer {
       return;
     }
     const prev = ImeTransfer.readState();
-    const state = ImeTransfer.buildState(prev, info.message, 'restore', info.message, undefined, undefined);
+    const state = ImeTransfer.buildState(prev, info.message, 'restore', info.message, undefined, undefined, undefined);
     state.restore = info;
     ImeTransfer.writeText(path, JSON.stringify(state));
   }
@@ -528,6 +558,7 @@ export class ImeTransfer {
       const raw = ImeEngine.vocabulary(req);
       if (raw !== null) {
         outcome.vocabPage = raw;
+        outcome.vocabKey = ImeTransfer.vocabKeyOf(req);
         outcome.message = '已刷新生词本';
       } else {
         outcome.message = '读取生词本失败';
@@ -536,7 +567,7 @@ export class ImeTransfer {
       const op = cmd.change ?? 'known';
       const change: VocabularyChangeJson = { op: op, word: cmd.text ?? '' };
       if (op === 'known') {
-        change.known = true;
+        change.known = cmd.known ?? true;
       }
       const req: VocabularyRequestJson = {
         language: cmd.language ?? '',
@@ -548,21 +579,28 @@ export class ImeTransfer {
       const raw = ImeEngine.vocabulary(req);
       if (raw !== null) {
         outcome.vocabPage = raw;
+        outcome.vocabKey = ImeTransfer.vocabKeyOf(req);
         outcome.message = '已更新生词本';
       } else {
         outcome.message = '更新生词本失败';
       }
     } else if (cmd.op === 'refresh') {
-      outcome.message = '已刷新';
+      // 刷新命令由主应用自动触发，不写提示文案，避免数据页把它当成操作结果弹出来
+      outcome.message = '';
     } else {
       outcome.message = `未知命令：${cmd.op}`;
     }
     return outcome;
   }
 
+  /** 生词本查询签名：与主应用 VocabView.requestKey 同一算法，用来判断 vocabPage 是否对应当前筛选 */
+  private static vocabKeyOf(req: VocabularyRequestJson): string {
+    return `${req.language ?? ''}|${req.search ?? ''}|${req.filter ?? 'all'}|${req.level ?? ''}`;
+  }
+
   private static buildState(prev: TransferStateJson | null, message: string,
     lastCommand: string, lastResult: string, exportInfo?: TransferExportJson,
-    vocabPage?: object): TransferStateJson {
+    vocabPage?: object, vocabKey?: string): TransferStateJson {
     const state: TransferStateJson = {
       seq: ImeTransfer.lastSeq,
       at: Date.now(),
@@ -585,6 +623,9 @@ export class ImeTransfer {
       if (prev.vocabPage !== undefined) {
         state.vocabPage = prev.vocabPage;
       }
+      if (prev.vocabKey !== undefined) {
+        state.vocabKey = prev.vocabKey;
+      }
       if (prev.backup !== undefined) {
         state.backup = prev.backup;
       }
@@ -598,6 +639,9 @@ export class ImeTransfer {
     }
     if (vocabPage !== undefined) {
       state.vocabPage = vocabPage;
+    }
+    if (vocabKey !== undefined) {
+      state.vocabKey = vocabKey;
     }
     const stats = ImeEngine.usageStats();
     if (stats !== null) {

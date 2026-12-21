@@ -24,6 +24,8 @@ export struct ClipboardPanel {
   @StorageLink(ImeState.CLIPS) clips: ClipItem[] = [];
   @StorageLink(ImeState.PHRASES) phrases: PhraseItem[] = [];
   @StorageProp(ImeState.PAL_KEY) palKey: string = '#FFFFFF';
+  @StorageProp(ImeState.PAL_PRESSED) palPressed: string = '#D3D7CC';
+  @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
   @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
   /** 清空已点过一次、等第二次确认（同安卓 clearArmed：摘要行提示，点别处取消） */
@@ -241,14 +243,14 @@ export struct ClipboardPanel {
               .fontSize(15)
               .fontWeight(this.currentGroup() === name ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(this.currentGroup() === name
-                ? $r('app.color.ime_accent_ink') : this.palGloss)
+                ? this.palOnBrand : this.palGloss)
               .maxLines(1)
           }
           .height(32)
           .padding({ left: 14, right: 14 })
           .margin({ right: 4 })
           .backgroundColor(this.currentGroup() === name
-            ? $r('app.color.ime_accent') : Color.Transparent)
+            ? this.palPressed : Color.Transparent)
           .borderRadius(9)
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
           .onClick((): void => {

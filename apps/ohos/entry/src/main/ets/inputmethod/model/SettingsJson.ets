@@ -137,6 +137,8 @@ export interface TransferCommandJson {
   level?: string;
   text?: string;
   change?: string;
+  /** vocabChange 标认识时传目标状态（true 标认识，false 取消） */
+  known?: boolean;
   habits?: boolean;
   vocabulary?: boolean;
   /** restore 时要恢复的文件（共享目录 restore/ 下的路径）；installAsset 时 [src] 为共享目录 assets/ 下的下载文件 */
@@ -233,6 +235,8 @@ export interface TransferStateJson {
   vocab?: object;
   /** 最近一次生词本查询 / 改动后的分页结果（带 search/filter/level） */
   vocabPage?: object;
+  /** vocabPage 对应的查询签名（language|search|filter|level），主应用据此判断结果是否过期 */
+  vocabKey?: string;
   dicts?: object;
   files?: TransferFileJson[];
   clipboardCount?: number;

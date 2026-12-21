@@ -40,12 +40,30 @@ interface StatsDayJson {
   hanzi: number;
 }
 
+interface StatsLevelJson {
+  name: string;
+  total: number;
+  seen: number;
+  familiar: number;
+  committed: number;
+}
+
+interface StatsVocabularyJson {
+  language: string;
+  seen: number;
+  familiar: number;
+  committed: number;
+  used: number;
+  new_this_week: number;
+  levels: StatsLevelJson[];
+}
+
 interface StatsDetailJson {
   today: StatsCountJson;
   recent: StatsCountJson;
   month: StatsCountJson;
   total: StatsCountJson;
-  /** 过去 24 小时每小时的汉字数 */
+  /** 过去 24 小时每小时的汉字数，最后一格是现在这个钟点 */
   hours: number[];
   hour: number;
   /** 最近 30 天（含今天），早的在前 */
@@ -58,7 +76,17 @@ interface StatsDetailJson {
   first_choice_rate: number | null;
   clean_rate: number | null;
   keys_per_hanzi: number | null;
+  /** 学习语言关着为 null */
+  vocabulary: StatsVocabularyJson | null;
 }
+
+const LEARNING_LANGUAGE_NAMES: string[][] = [
+  ['en', '英语'],
+  ['ja', '日语'],
+  ['es', '西班牙语'],
+  ['vi', '越南语'],
+  ['de', '德语']
+];
 
 const PERIODS: string[] = ['今天', '近 7 天', '本月', '累计'];
 
@@ -73,18 +101,124 @@ export struct StatsSettingsPage {
   @State total: number = 0;
   @State words: number = 0;
   @State bars: number[] = [];
+  @State chartLabels: string[] = [];
   @State speed: string = '—';
+  @State speedLabel: string = '今天速度';
   @State firstRate: string = '—';
   @State onceRate: string = '—';
   @State codeLen: string = '—';
-  @State best: string = '';
+  @State best: string = '—';
+  @State activeDays: string = '—';
+  @State average: string = '—';
+  @State vocabOff: boolean = false;
+  @State vocabSummary: string = '';
+  @State vocabLevels: StatsLevelJson[] = [];
   private detail: StatsDetailJson | null = null;
+  private refreshTimer: number = -1;
+  private refreshBase: number = -1;
 
   aboutToAppear(): void {
     if (!ImeEngine.extension) {
       ImeTransfer.hydrateSettings();
     }
     this.load(0);
+    if (!ImeEngine.extension) {
+      const ctx = this.getUIContext().getHostContext() as Context;
+      void ImeShare.init(ctx).then((): void => {
+        this.load(this.period);
+        this.requestRefresh();
+      });
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (this.refreshTimer !== -1) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = -1;
+    }
+  }
+
+  /** 主应用请求扩展刷新快照，短暂轮询等新数据写回 */
+  private requestRefresh(): void {
+    if (!ImeShare.isUsable()) {
+      return;
+    }
+    const state = ImeTransfer.readState();
+    this.refreshBase = state === null ? 0 : state.at;
+    if (!ImeTransfer.requestRefresh()) {
+      return;
+    }
+    this.pollRefresh(0);
+  }
+
+  private pollRefresh(attempt: number): void {
+    if (this.refreshTimer !== -1) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = -1;
+    }
+    const state = ImeTransfer.readState();
+    if (state !== null && state.at > this.refreshBase) {
+      this.load(this.period);
+      return;
+    }
+    if (attempt >= 8) {
+      return;
+    }
+    this.refreshTimer = setTimeout((): void => {
+      this.refreshTimer = -1;
+      this.pollRefresh(attempt + 1);
+    }, 200);
+  }
+
+  private formatCount(value: number): string {
+    const text = `${value}`;
+    let out = '';
+    let count = 0;
+    for (let i = text.length - 1; i >= 0; i--) {
+      out = text.charAt(i) + out;
+      count++;
+      if (count % 3 === 0 && i > 0) {
+        out = ',' + out;
+      }
+    }
+    return out;
+  }
+
+  private shortDate(date: string): string {
+    return date.length >= 10 ? date.substring(5) : date;
+  }
+
+  private languageName(code: string): string {
+    const hit = LEARNING_LANGUAGE_NAMES.find((item: string[]): boolean => item[0] === code);
+    return hit === undefined ? code : hit[1];
+  }
+
+  /** 24 小时柱状图每 6 小时一个刻度（最后一格是当前钟点） */
+  private hourLabels(hour: number): string[] {
+    const labels: string[] = [];
+    for (let index = 0; index < 24; index++) {
+      const clock = (hour - 23 + index + 24) % 24;
+      if (clock % 6 === 0) {
+        labels.push(`${clock}:00`);
+      }
+    }
+    return labels;
+  }
+
+  /** 天柱状图的 4 个日期刻度（MM-DD） */
+  private dayLabels(days: StatsDayJson[]): string[] {
+    if (days.length === 0) {
+      return [];
+    }
+    const picks: number[] = [0, Math.floor(days.length / 3), Math.floor(days.length * 2 / 3), days.length - 1];
+    const labels: string[] = [];
+    for (const index of picks) {
+      const label = this.shortDate(days[index].date);
+      if (labels.length === 0 || labels[labels.length - 1] !== label) {
+        labels.push(label);
+      }
+    }
+    return labels;
   }
 
   private load(period: number): void {
@@ -111,26 +245,62 @@ export struct StatsSettingsPage {
         : period === 2 ? detail.month : detail.total;
     this.total = count.hanzi;
     this.words = count.english;
-    // 柱状：今天 / 近 7 天用 24 小时逐时，本月 / 累计用最近 30 天，归一化到 0–1
-    const source: number[] = period <= 1 ? detail.hours
-      : detail.days.map((d: StatsDayJson): number => d.hanzi);
+    // 柱状：今天用 24 小时逐时；近 7 天 / 本月 / 累计用最近 30 天（近 7 天取最后 7 根），归一化到 0–1
+    let source: number[] = [];
+    if (period === 0) {
+      source = detail.hours;
+      this.chartLabels = this.hourLabels(detail.hour);
+    } else if (period === 1) {
+      const last7 = detail.days.slice(Math.max(0, detail.days.length - 7));
+      source = last7.map((d: StatsDayJson): number => d.hanzi);
+      this.chartLabels = this.dayLabels(last7);
+    } else {
+      source = detail.days.map((d: StatsDayJson): number => d.hanzi);
+      this.chartLabels = this.dayLabels(detail.days);
+    }
     let peak = 0;
     for (const h of source) {
       peak = Math.max(peak, h);
     }
     this.bars = source.map((h: number): number => peak > 0 ? h / peak : 0);
     const speed = period === 0 ? detail.today_speed : detail.average_speed;
-    this.speed = speed === null ? '—' : `${speed.toFixed(1)} 字/分`;
+    this.speed = speed === null ? '—' : `${Math.round(speed)} 字/分`;
+    this.speedLabel = period === 0 ? '今天速度' : '平均速度';
     this.firstRate = this.pct(detail.first_choice_rate);
     this.onceRate = this.pct(detail.clean_rate);
-    this.codeLen = detail.keys_per_hanzi === null ? '—' : detail.keys_per_hanzi.toFixed(2);
+    this.codeLen = detail.keys_per_hanzi === null ? '—' : `${detail.keys_per_hanzi.toFixed(1)} 键/字`;
     const best = detail.best_day;
-    this.best = best === null ? '' : `${best.date} · ${best.hanzi} 字`;
+    this.best = best === null ? '—' : `${this.shortDate(best.date)} · ${this.formatCount(best.hanzi)} 字`;
+    this.activeDays = `${detail.active_days} 天`;
+    this.average = detail.active_days === 0 ? '—' : `${this.formatCount(detail.average)} 字`;
+    // 学习语言词汇一节
+    const vocab = detail.vocabulary;
+    if (vocab === null || vocab === undefined) {
+      this.vocabOff = true;
+      this.vocabSummary = '学习语言选了「不显示」，不统计词汇';
+      this.vocabLevels = [];
+    } else {
+      this.vocabOff = false;
+      const name = this.languageName(vocab.language);
+      this.vocabSummary = vocab.seen === 0
+        ? `${name}：还没见过译词`
+        : `${name}：见过 ${this.formatCount(vocab.seen)} 个词，看熟 ${this.formatCount(vocab.familiar)} 个，` +
+          `上屏过 ${this.formatCount(vocab.committed)} 个，近 7 天新见 ${this.formatCount(vocab.new_this_week)} 个`;
+      this.vocabLevels = vocab.levels ?? [];
+    }
   }
 
   /** 0–1 比例 → 百分数；没有记录是 — */
   private pct(value: number | null): string {
     return value === null ? '—' : `${Math.round(value * 100)}%`;
+  }
+
+  private levelWidth(value: number, total: number): string {
+    if (total <= 0) {
+      return '0%';
+    }
+    const pct = Math.min(100, Math.max(0, value * 100 / total));
+    return `${pct}%`;
   }
 
   @Builder
@@ -169,7 +339,7 @@ export struct StatsSettingsPage {
         Column() {
           SetGroup() {
             Column({ space: 8 }) {
-              this.bigStat(`${this.total}`, '字', `· 英文 ${this.words} 词`)
+              this.bigStat(this.formatCount(this.total), '字', `· 英文 ${this.formatCount(this.words)} 词`)
               // 柱状图
               Row({ space: 2 }) {
                 ForEach(this.bars, (h: number, index: number) => {
@@ -179,24 +349,30 @@ export struct StatsSettingsPage {
                     .borderRadius(2)
                     .backgroundColor(index === this.bars.length - 1
                       ? $r('app.color.set_brand') : $r('app.color.set_chart'))
-                }, (h: number, index: number) => `bar_${index}`)
+                }, (h: number, index: number) => `bar_${index}_${Math.round(h * 100)}`)
               }
               .width('100%')
               .height(66)
               .alignItems(VerticalAlign.Bottom)
-              Row() {
-                Text('6:00').fontSize(11).fontColor($r('app.color.set_faint'))
-                Blank()
-                Text('12:00').fontSize(11).fontColor($r('app.color.set_faint'))
-                Blank()
-                Text('18:00').fontSize(11).fontColor($r('app.color.set_faint'))
-                Blank()
-                Text('0:00').fontSize(11).fontColor($r('app.color.set_faint'))
+              if (this.chartLabels.length > 0) {
+                Row() {
+                  ForEach(this.chartLabels, (label: string, index: number) => {
+                    if (index > 0) {
+                      Blank()
+                    }
+                    Text(label)
+                      .fontSize(11)
+                      .fontColor($r('app.color.set_faint'))
+                  }, (label: string, index: number) => `chart_label_${index}_${label}`)
+                }
+                .width('100%')
               }
-              .width('100%')
             }
             .width('100%')
             .padding(16)
+          }
+          if (this.period === 3) {
+            SetFoot({ label: '柱子是最近 30 天，不是全部历史。' })
           }
         }
         .margin({ top: 12 })
@@ -205,7 +381,7 @@ export struct StatsSettingsPage {
         SetGroup() {
           Column() {
             Row() {
-              this.qualityCell('今天速度', this.speed)
+              this.qualityCell(this.speedLabel, this.speed)
               this.qualityCell('首选率', this.firstRate)
             }
             .width('100%')
@@ -219,8 +395,43 @@ export struct StatsSettingsPage {
           .padding({ top: 8, bottom: 8 })
         }
         SetFoot({ label: '首选率是第一就选中意的比例；一次打对是没有用退格修正的比例。' })
-        if (this.best.length > 0) {
-          SetFoot({ label: `最多的一天：${this.best}` })
+
+        SetGroupTitle({ label: '其他数字' })
+        SetGroup() {
+          Column() {
+            this.valueRow('最多的一天', this.best)
+            Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
+            this.valueRow('有输入的天数', this.activeDays)
+            Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
+            this.valueRow('有输入的日子平均', this.average)
+          }
+          .width('100%')
+        }
+
+        SetGroupTitle({ label: '词汇' })
+        SetGroup() {
+          Column() {
+            Text(this.vocabSummary)
+              .fontSize(14)
+              .fontColor($r('app.color.set_text'))
+              .lineHeight(20)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 12, bottom: 10 })
+            if (this.vocabLevels.length > 0) {
+              Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
+              Column() {
+                ForEach(this.vocabLevels, (level: StatsLevelJson) => {
+                  this.vocabLevelRow(level)
+                }, (level: StatsLevelJson) => `level_${level.name}_${level.seen}_${level.familiar}`)
+              }
+              .width('100%')
+              .padding({ top: 4, bottom: 10 })
+            }
+          }
+          .width('100%')
+        }
+        if (this.vocabLevels.length > 0) {
+          SetFoot({ label: '进度条：浅色是见过的词，深色是看熟的词，底是这一级的全部词汇。' })
         }
 
         Column().height(24)
@@ -237,17 +448,75 @@ export struct StatsSettingsPage {
   @Builder
   qualityCell(label: string, value: string) {
     Column() {
+      Text(value)
+        .fontSize(18)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.set_text'))
       Text(label)
         .fontSize(12)
         .fontColor($r('app.color.set_sub'))
-      Text(value)
-        .fontSize(17)
-        .fontColor($r('app.color.set_text'))
         .margin({ top: 3 })
     }
     .layoutWeight(1)
     .alignItems(HorizontalAlign.Center)
-    .padding({ top: 6, bottom: 6 })
+    .padding({ top: 8, bottom: 8 })
+  }
+
+  @Builder
+  valueRow(label: string, value: string) {
+    Row() {
+      Text(label)
+        .fontSize(15)
+        .fontColor($r('app.color.set_text'))
+        .layoutWeight(1)
+      Text(value)
+        .fontSize(14)
+        .fontColor($r('app.color.set_sub'))
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 46 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  vocabLevelRow(level: StatsLevelJson) {
+    Column() {
+      Row() {
+        Text(level.name)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.set_text'))
+          .layoutWeight(1)
+        Text(`见过 ${level.seen} · 看熟 ${level.familiar} / 共 ${level.total}`)
+          .fontSize(12)
+          .fontColor($r('app.color.set_sub'))
+      }
+      .width('100%')
+
+      Stack({ alignContent: Alignment.Start }) {
+        Row()
+          .width('100%')
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor($r('app.color.set_fill'))
+        Row()
+          .width(this.levelWidth(level.seen, level.total))
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor($r('app.color.set_chart'))
+        Row()
+          .width(this.levelWidth(level.familiar, level.total))
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor($r('app.color.set_brand'))
+      }
+      .width('100%')
+      .height(6)
+      .margin({ top: 6 })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
   }
 }
 
