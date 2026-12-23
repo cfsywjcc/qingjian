@@ -80,7 +80,8 @@
         // 共享沙箱（与主应用互传词库与设置）；data-group-id 要在 AGC「输入法应用内数据共享」申请，
         // 没批下来时 getPreferencesSync / getGroupDir 会失败，代码里都退回本沙箱
         "dataGroupIds": [
-          "qingjian"//ohos自定义签名用
+          "group.1516753898738609178",
+          "qingjian" // ohos 自定义签名用；运行时探测实际被授权的那一个
         ],
         "metadata": [
           {

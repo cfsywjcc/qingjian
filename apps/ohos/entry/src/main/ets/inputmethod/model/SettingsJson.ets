@@ -20,9 +20,13 @@ export interface InputOptionsJson {
   spelling_correction: boolean;
   follow_ups: boolean;
   domains: string[];
+  disabled_dictionaries: string[];
   emoji: number;
   kaomoji: number;
   symbols: number;
+  expression: string;
+  question: string;
+  question_mark: boolean;
 }
 
 /** 剪贴板请求（ClipboardRequest，op 区分） */
@@ -93,6 +97,7 @@ export interface TransferSettingsJson {
   tradVariant?: string;
   fuzzy?: string[];
   domains?: string[];
+  disabledDictionaries?: string[];
   fullWidthPunct?: boolean;
   englishInChinese?: boolean;
   learning?: boolean;
@@ -123,6 +128,18 @@ export interface TransferSettingsJson {
   voiceLocalReady?: boolean;
   voiceLocalDir?: string;
   tools?: string[];
+  pageKeys?: string;
+  extraPageKeys?: string[];
+  highlightKeys?: string;
+  expressionKey?: string;
+  questionKey?: string;
+  questionMark?: boolean;
+  translationMod?: string;
+  translationSecondMod?: string;
+  commitCandidate?: string;
+  commitRaw?: string;
+  togglePunctShortcut?: boolean;
+  toggleTradShortcut?: string;
 }
 
 /** 共享目录中转：主应用请求扩展执行的一条命令 */

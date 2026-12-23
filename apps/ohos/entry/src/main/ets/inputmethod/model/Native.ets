@@ -10,9 +10,10 @@ import native from 'libentry.so';
 
 /** 帧里的一条译文（qingjian-shell frame::FrameSense） */
 export interface NativeSense {
-  pos?: string;
+  /** Rust Option 序列化：缺省时是 null（也可能被旧版本省略成 undefined） */
+  pos?: string | null;
   text: string;
-  reading?: string;
+  reading?: string | null;
   fresh: boolean;
 }
 
@@ -269,11 +270,12 @@ export class Native {
 
   /** 画最新一帧候选条，返回 StripMeta JSON；失败（引擎没装好、字体没起来）返回 null */
   public static renderStrip(handle: number, highlighted: number, scale: number,
-    dark: boolean, visibleWidth: number): NativeStripMeta | null {
+    dark: boolean, visibleWidth: number, hidePreedit: boolean, minWidth: number): NativeStripMeta | null {
     if (native === undefined) {
       return null;
     }
-    const json = native.renderStrip(handle, highlighted, scale, dark, visibleWidth);
+    const json = native.renderStrip(handle, highlighted, scale, dark, visibleWidth, hidePreedit,
+      minWidth);
     if (json === undefined) {
       return null;
     }

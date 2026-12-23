@@ -6,7 +6,7 @@
  * 这样不会被 Row 的默认测量撑破（旧版靠 layoutWeight 会溢出、把删除键挤出屏幕）。
  */
 import { ImeSession } from '../model/ImeSession';
-import { EDITOR_AREA_VP, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, ImeState, OHOS_BAR_VP } from '../model/ImeState';
+import { EDITOR_AREA_VP, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, ImeState, OHOS_BAR_VP, PREEDIT_BAND_VP } from '../model/ImeState';
 
 /** 键的行为类型 */
 export enum KeyAct {
@@ -604,10 +604,10 @@ export function zhuyinRows(): KeyDef[][] {
   return rows;
 }
 
-/** 顶部条内容高度（vp）：同安卓 barHeight = 62 × max(1, 候选字号档)，工具栏与候选条同高 */
+/** 顶部条内容高度（vp）：候选条去掉独立拼音行与逐字拼音标注后 42 × max(1, 候选字号档)，工具栏与候选条同高 */
 export function topStripContentVp(): number {
   const scale = AppStorage.get<number>(ImeState.CANDIDATE_SCALE) ?? 1;
-  return 59 * Math.max(1, scale);
+  return 42 * Math.max(1, scale);
 }
 
 /** 键盘高度调节时多出的把手条（vp） */
@@ -625,8 +625,10 @@ export function keyboardAreaVp(panelH: number, resize: boolean): number {
   const floatBottom = floating && !fit ? FLOAT_BOTTOM_BAR_VP : 0;
   // 编辑框开着时顶部多一块悬浮编辑框，键区只分到剩下的高度
   const editing = (AppStorage.get<boolean>(ImeState.EDIT_OPEN) ?? false) ? EDITOR_AREA_VP : 0;
+  const sysBottom = floating ? 0 : (AppStorage.get<number>(ImeState.SYS_BOTTOM_VP) ?? 0);
+  const band = PREEDIT_BAND_VP;
   const used = topStripContentVp() + 11 + (fit ? OHOS_BAR_VP : 0) + (resize ? RESIZE_STRIP_VP : 0)
-    + (floating ? FLOAT_BAR_VP + floatBottom : 0) + editing;
+    + (floating ? FLOAT_BAR_VP + floatBottom : 0) + editing + sysBottom + band;
   if (panelH <= 0) {
     return 150;
   }

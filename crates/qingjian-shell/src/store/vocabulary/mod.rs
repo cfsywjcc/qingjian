@@ -91,6 +91,7 @@ pub fn vocabulary(data_dir: &Path, user_dir: &Path, request: &VocabularyRequest)
                 committed: entry.committed,
                 used: entry.used,
                 last: entry.last.to_string(),
+                first: entry.first.to_string(),
                 known: entry.known,
                 fresh: is_fresh(entry),
                 level: level_of(word),

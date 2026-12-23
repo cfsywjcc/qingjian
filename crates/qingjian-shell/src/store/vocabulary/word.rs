@@ -22,6 +22,9 @@ pub struct VocabularyWord {
     /// `2026-10-19`。
     pub last: String,
 
+    /// 第一次见到的日期 `2026-10-19`：主应用本地筛「近 7 天新见」用。
+    pub first: String,
+
     pub known: bool,
 
     /// 候选里还标成生词。

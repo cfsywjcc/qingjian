@@ -16,6 +16,7 @@ import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeState } from '../inputmethod/model/ImeState';
 import { DeviceKind } from '../inputmethod/model/DeviceKind';
 import { SettingsNav } from '../settings/SettingsNav';
+import { SettingsBack } from '../settings/SettingsUI';
 import { VocabView } from '../settings/VocabView';
 import { PrivacyPolicyView } from '../settings/PrivacyPage';
 import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
@@ -23,13 +24,9 @@ import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
 /** 记录是否已经用系统授权框申请过麦克风权限：之后每次点击改用设置弹窗，保证每次都能弹出授权界面 */
 PersistentStorage.persistProp('qingjianMicAsked', false);
 
-/** 学习语言选项（与 Core 的 learning_languages 一致） */
+/** 学习语言选项：鸿蒙版目前只随包英语释义表，其余语言没有资源，暂不列出 */
 const LEARNING_LANGUAGES: string[][] = [
   ['en', '英语'],
-  ['ja', '日语'],
-  ['es', '西班牙语'],
-  ['vi', '越南语'],
-  ['de', '德语'],
   ['off', '不显示']
 ];
 
@@ -446,16 +443,16 @@ struct SettingsHome {
     this.imeCurrent = current;
     this.imeEnabled = enabled || current;
     if (current) {
-      this.imeStatusTitle = '青简是当前输入法';
+      this.imeStatusTitle = '青简RQ是当前输入法';
       this.imeStatusNote = `${this.schemeName} · ${this.themeName}`;
       this.imeAction = '切换';
     } else if (this.imeEnabled) {
-      this.imeStatusTitle = '青简已启用，还不是当前输入法';
+      this.imeStatusTitle = '青简RQ已启用，还不是当前输入法';
       this.imeStatusNote = '点右边切换输入法';
       this.imeAction = '去切换';
     } else {
-      this.imeStatusTitle = '还没有启用青简';
-      this.imeStatusNote = '去系统设置里启用并选择青简';
+      this.imeStatusTitle = '还没有启用青简RQ';
+      this.imeStatusNote = '去系统设置里启用并选择青简RQ';
       this.imeAction = '去设置';
     }
   }
@@ -927,6 +924,10 @@ struct SettingsHome {
       this.showLangPicker = false;
       return true;
     }
+    // 二级页内部的详情层（如开源许可条目）先被返回键关掉，再弹页
+    if (SettingsBack.closeDetail()) {
+      return true;
+    }
     if (this.navStack.length > 1) {
       this.navStack.pop();
       return true;
@@ -1018,12 +1019,13 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '打字' })
         SetGroup() {
-          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 6)
-          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 6)
-          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 2, 6)
-          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 3, 6)
-          this.navRow(new SettingsRow('handwrite', '手写', ''), 4, 6)
-          this.navRow(new SettingsRow('voice', '语音识别', this.voiceState), 5, 6)
+          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 7)
+          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 7)
+          this.navRow(new SettingsRow('shortcut', '快捷键', ''), 2, 7)
+          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 3, 7)
+          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 4, 7)
+          this.navRow(new SettingsRow('handwrite', '手写', ''), 5, 7)
+          this.navRow(new SettingsRow('voice', '语音识别', this.voiceState), 6, 7)
         }
 
         SetGroupTitle({ label: '学语言' })
@@ -1116,7 +1118,7 @@ struct SettingsHome {
       Column() {
         Row() {
           Column().width(40)
-          Text(this.tab === 0 ? '青简' : (this.tab === 1 ? '生词本' : '设置'))
+          Text(this.tab === 0 ? '青简RQ' : (this.tab === 1 ? '生词本' : '设置'))
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.set_text'))

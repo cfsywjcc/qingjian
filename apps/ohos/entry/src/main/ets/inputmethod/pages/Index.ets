@@ -29,7 +29,7 @@ import { OhosBottomBar } from '../components/OhosBottomBar';
 import { FloatBar } from '../components/FloatBar';
 import { HandwritePanel } from '../components/HandwritePanel';
 import { DesktopCandidates } from '../components/DesktopCandidates';
-import { ImeState } from '../model/ImeState';
+import { ImeState, PREEDIT_BAND_VP } from '../model/ImeState';
 import { ImeSession } from '../model/ImeSession';
 import { PanelController } from '../model/PanelController';
 
@@ -44,15 +44,28 @@ struct ImePanel {
   /** 开源鸿蒙适配：开着时键盘区下方挂自画底栏（左切输入法、右手写） */
   @StorageProp(ImeState.FULL_FIT) ohosFit: boolean = false;
   @StorageProp(ImeState.PAL_BOARD) palBoard: string = '#E7EBE3';
+  @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
   /** 注音方案（中文态）画注音大千键盘，英文态仍回 26 键 */
   @StorageProp(ImeState.SCHEME) scheme: string = 'pinyin26';
   @StorageProp(ImeState.CHINESE) chinese: boolean = true;
   /** 实体键盘已连接（M7.2）：面板整个换成桌面候选窗浮层，键盘相关 UI 全隐 */
   @StorageProp(ImeState.PHYS_KB) physKb: boolean = false;
   /** 用户从状态栏临时切到虚拟键盘（一次性）：此时即使物理键盘连着也画软键盘 */
-  @StorageProp(ImeState.SOFT_KB_FORCED) softKbForced: boolean = false;
+  @StorageProp(ImeState.SOFT_KB_FORCED) @Watch('onSoftKbForcedChange') softKbForced: boolean = false;
   /** 悬浮键盘：键盘形态下最上面挂一条拖动条 */
   @StorageProp(ImeState.KB_FLOAT) kbFloat: boolean = false;
+  /** 悬浮键盘被拖到屏幕底部停靠区：显示强调色停靠提示，松手吸附回固定键盘 */
+  @StorageProp(ImeState.FLOAT_DOCK) floatDock: boolean = false;
+  /** 键盘下方系统保留区域高度（vp）：用键盘背景色铺满，手势条底色与键盘一致 */
+  @StorageProp(ImeState.SYS_BOTTOM_VP) sysBottomVp: number = 0;
+  /** 当前组字串：画在候选条上方悬浮的透明拼音带里 */
+  @StorageProp(ImeState.PREEDIT) @Watch('onPreeditChange') preedit: string = '';
+  /** 组字光标（第几个字符之后），点/滑悬浮拼音条时移动 */
+  @StorageProp(ImeState.PREEDIT_CURSOR) preeditCursor: number = 0;
+  /** 悬浮拼音各光标边界的像素横坐标缓存（按 preedit 串缓存，拖动时不用每帧重新量） */
+  private caretEdgesKey: string = '';
+  private caretEdgesCache: number[] = [];
+  @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
   /** 悬浮编辑框：是否开着（浮在整块键盘页面最上方，与 MODE 正交） */
   @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
   /** 悬浮编辑框：打字字段（输入码时键盘切英文全键盘，同安卓 lettersOnly） */
@@ -65,6 +78,11 @@ struct ImePanel {
   /** 是否桌面候选窗形态：物理键盘连着、且用户没临时切到软键盘 */
   private isDesktopView(): boolean {
     return this.physKb && !this.softKbForced;
+  }
+
+  /** 桌面候选窗 ↔ 虚拟键盘切换：用当前组句状态补画目标形态的候选位图 */
+  private onSoftKbForcedChange(): void {
+    ImeSession.refreshSurface();
   }
 
   /** 基础 26 键位形态该画哪块键盘 */
@@ -144,12 +162,183 @@ struct ImePanel {
     }
   }
 
+  /** 给 #RRGGBB 主题色加透明度（停靠提示条底色 / 边线用，同优墨 DockMark 的 0x33 / 0x80） */
+  private withAlpha(hex: string, alpha: number): string {
+    let body = hex.startsWith('#') ? hex.substring(1) : hex;
+    if (body.length === 8) {
+      body = body.substring(2);
+    }
+    if (body.length !== 6) {
+      return hex;
+    }
+    const r = parseInt(body.substring(0, 2), 16);
+    const g = parseInt(body.substring(2, 4), 16);
+    const b = parseInt(body.substring(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${(alpha / 255).toFixed(3)})`;
+  }
+
+  /** 组字串清空时立刻把悬浮拼音触摸区收回 0，整条透明带放行给后面的应用 */
+  private onPreeditChange(): void {
+    if (this.preedit.length === 0) {
+      PanelController.clearPreeditTouch();
+    }
+  }
+
+  /** 组字串按字符拆开：光标前 / 光标后两段，中间插强调色光标条 */
+  private preeditBefore(): string {
+    return Array.from(this.preedit).slice(0, Math.max(0, Math.min(this.preeditCursor,
+      Array.from(this.preedit).length))).join('');
+  }
+
+  private preeditAfter(): string {
+    const chars = Array.from(this.preedit);
+    const at = Math.max(0, Math.min(this.preeditCursor, chars.length));
+    return chars.slice(at).join('');
+  }
+
+  /** 每个光标边界相对文字起点的像素横坐标，按 preedit 串缓存 */
+  private caretEdgesPx(): number[] {
+    if (this.caretEdgesKey === this.preedit) {
+      return this.caretEdgesCache;
+    }
+    const chars = Array.from(this.preedit);
+    const edges: number[] = [0];
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    let prefix = '';
+    for (let i = 0; i < chars.length; i++) {
+      prefix += chars[i];
+      let width = 0;
+      try {
+        width = this.getUIContext().getMeasureUtils().measureText({
+          textContent: prefix,
+          fontSize: 15
+        });
+      } catch (error) {
+        width = prefix.length * 15 * 0.55 * density;
+      }
+      edges.push(width);
+    }
+    this.caretEdgesKey = this.preedit;
+    this.caretEdgesCache = edges;
+    return edges;
+  }
+
+  /** 触摸横坐标（vp，相对胶囊左上角）→ 最近的光标边界（字符数） */
+  private caretIndexAt(xVp: number): number {
+    const chars = Array.from(this.preedit);
+    const n = chars.length;
+    if (n === 0) {
+      return 0;
+    }
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    const edges = this.caretEdgesPx();
+    const cursor = Math.max(0, Math.min(this.preeditCursor, n));
+    const caretPx = 3.5 * density;
+    const xPx = (xVp - 12) * density;
+    let best = 0;
+    let bestDist = Number.MAX_VALUE;
+    for (let i = 0; i <= n; i++) {
+      // 光标条插在 cursor 处，会把它后面的字整体右移一个光标宽
+      const edge = edges[i] + (i > cursor ? caretPx : 0);
+      const dist = Math.abs(xPx - edge);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /** 点击 / 左右滑动悬浮拼音条，把组字光标挪到对应位置 */
+  private onPreeditTouch(event: TouchEvent): void {
+    if (event.type !== TouchType.Down && event.type !== TouchType.Move) {
+      return;
+    }
+    if (event.touches.length === 0) {
+      return;
+    }
+    const caret = this.caretIndexAt(event.touches[0].x);
+    if (caret !== this.preeditCursor) {
+      ImeSession.moveCaret(caret);
+    }
+  }
+
+  /** 候选条上方悬浮的组字拼音：24vp 透明带贴着候选条上沿（同优墨 code strip 浮在键盘上方），
+   *  只在组字时画一条与键盘同底的顶部圆角拼音条；不占工具栏高度、不写进输入框、也不顶起应用输入框；
+   *  点按或左右滑动拼音条可以移动组字光标 */
+  @Builder
+  PreeditBand() {
+    Row() {
+      if (this.preedit.length > 0) {
+        Row() {
+          Text(this.preeditBefore())
+            .fontSize(15)
+            .fontColor(this.palText)
+            .maxLines(1)
+          Column()
+            .width(1.5)
+            .height(18)
+            .borderRadius(0.75)
+            .margin({ left: 1, right: 1 })
+            .backgroundColor(this.palBrand)
+          Text(this.preeditAfter())
+            .fontSize(15)
+            .fontColor(this.palText)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .padding({ left: 12, right: 12 })
+        .height(PREEDIT_BAND_VP)
+        .constraintSize({ maxWidth: '100%' })
+        .clip(true)
+        .backgroundColor(this.palBoard)
+        .borderRadius({ topLeft: 8, topRight: 8 })
+        .onAreaChange((_old: Area, now: Area): void => {
+          // 只把实际画了拼音的胶囊宽度回报给系统热区（同优墨编码条 onAreaChange -> updateRegion）
+          if (this.preedit.length > 0) {
+            PanelController.setPreeditTouchWidth(now.width as number);
+          }
+        })
+        .onDisAppear((): void => {
+          PanelController.clearPreeditTouch();
+        })
+        .onTouch((event: TouchEvent): void => {
+          this.onPreeditTouch(event);
+        })
+      }
+    }
+    .width('100%')
+    .height(PREEDIT_BAND_VP)
+    .alignItems(VerticalAlign.Bottom)
+    .justifyContent(FlexAlign.Start)
+    .backgroundColor(Color.Transparent)
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  /** 悬浮键盘停靠提示条：贴在悬浮窗底部，强调色半透明底 + 边线，不拦触摸拖动 */
+  @Builder
+  DockMark() {
+    Column()
+      .width('100%')
+      .height(32)
+      .borderRadius(4)
+      .backgroundColor(this.withAlpha(this.palBrand, 0x33))
+      .border({ width: 1.5, color: this.withAlpha(this.palBrand, 0x80), radius: 4 })
+      .hitTestBehavior(HitTestMode.None)
+      .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
+  }
+
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.Bottom }) {
       if (!this.privacyOk) {
         this.privacyGate()
       } else {
     Column() {
+      // 顶部透明拼音带：从面板上沿伸进应用区域，只画悬浮组字胶囊，不占工具栏高度
+      if (!this.isDesktopView()) {
+        this.PreeditBand()
+      }
+      Column() {
       // 悬浮编辑框（EDIT_OPEN）：浮在整块键盘页面最上方（下面才是候选条 / 工具栏 / 各覆盖面板），
       // 同安卓 InputPanel.showEditor 把编辑条加到 root 第 0 位；底下的键盘与面板照常
       if (this.editOpen && !this.isDesktopView()) {
@@ -270,10 +459,21 @@ struct ImePanel {
       if (this.wantsBottomBar() && !this.isDesktopView()) {
         OhosBottomBar()
       }
+      // 键盘下方系统保留区域：用和键盘主体一样的背景色铺满，系统手势条叠在上面时不再割出一条异色底边
+      if (!this.isDesktopView() && !this.kbFloat && this.sysBottomVp > 0) {
+        Column()
+          .width('100%')
+          .height(`${this.sysBottomVp}vp`)
+          .backgroundColor(this.palBoard)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .backgroundColor(this.isDesktopView() ? Color.Transparent : this.palBoard)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.isDesktopView() ? Color.Transparent : this.palBoard)
+    .backgroundColor(Color.Transparent)
     // 布局宽高的唯一真源：以 UI 容器 actualArea（onAreaChange）实测为准，而不是面板请求值。
     // 横竖屏切换、系统压缩面板高度时，请求值与真实值不同，用真实值排版才不会溢出/遮挡底栏。
     // 桌面候选窗是浮层，尺寸跟位图，不能覆盖键盘面板的实测尺寸。
@@ -284,6 +484,10 @@ struct ImePanel {
       // 新值单位是 vp（onAreaChange 的 width/height 已是 vp）
       PanelController.reportUiArea(Number(newValue.width), Number(newValue.height));
     })
+      }
+      // 悬浮键盘拖到底部停靠区：在悬浮窗底部叠一条强调色提示，松手吸附回固定键盘
+      if (this.privacyOk && !this.isDesktopView() && this.kbFloat && this.floatDock) {
+        this.DockMark()
       }
     }
     .width('100%')

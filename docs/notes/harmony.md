@@ -3,6 +3,72 @@
 鸿蒙端（`apps/ohos`）怎么接到框架与 Rust 内核、踩过的坑。设计见 [design/harmony-ui.md](../design/harmony-ui.md)，任务规划见 [plan/ohos-core.md](../plan/ohos-core.md)。
 对应安卓端各功能怎么接 Core 的记录是 [notes/android.md](android.md)，本文件同它的角色，按时间追加。
 
+## 2026-12-24 输入方案声明成系统子类型（系统设置里选输入方式，代码完成，待真机验）
+
+- **两份声明，一处对照**：`resources/base/profile/input_method_config.json` 里每条 subtype 的 `id` 直接就是方案 id
+  （`pinyin26` / `shuangpin` / `wubi86` / `zhuyin` / `japanese` / `english26`），`label` 与 `icon` 分别指向
+  `string.json` 的 `subtype_*` 与 `media/subtype_*.png`。ArkTS 侧的对照表在 `inputmethod/model/ImeSubtype.ets`
+  （id / locale 要跟 JSON 一致，改一处要改两处；`language` 不写在 profile 里，由系统按 locale 推导，见下条）。
+  系统按 `icon` 字段取，没写 icon 的那条只会显示应用图标。
+  九宫格拼音（`pinyin9`）**不**声明成子类型：只在面板里选，系统「输入方式」列表里没有这一条；`ImeSubtype.SUBTYPES`
+  里也去掉了它，键盘里选九键时 `report` 查不到定义就不回拨系统（系统那项保持不动）。
+- **图标是纯 alpha 字形，不带底色块**（2026-12-24 真机返工）：系统渲染子类型图标只读 alpha——把不透明区域整体
+  涂成单色，**浅色模式涂黑、深色模式涂白**，RGB 颜色不用、透明区域不画。第一版画的是 144px 品牌绿圆角方块 + 白字，
+  整张图 alpha 全满，真机上显示成**一块纯黑**，字形全看不出；小艺的 `ic_service_*.png` 就是 RGB 全 0、只有 alpha 的
+  80×80 图（圆角方块实心、字形挖空透明），所以正常。现在改成跟小艺同规格：**80×80、透明底、只有字形本身有 alpha**
+  （`拼` / `双` / `五` / `注` / `あ` / `En`），不再画方块底；字号按墨迹包围盒自动缩放，各张字形的视觉大小对齐
+  （墨迹占 74px 见方居中）。
+- **回调不是扩展的生命周期方法**：`InputMethodExtensionAbility` 到 26.0.0 SDK 也只有 `onCreate` / `onDestroy`，
+  系统换子类型走的是 `inputMethodEngine.getInputMethodAbility().on('setSubtype', cb)`，回调里是
+  `InputMethodSubtype`（只有 `id` 等字段，没有方案语义）。原来这里只按 `id !== 'english'` 拨中英状态，
+  现在整体交给 `ImeSubtype.onSystemSubtype`。
+- **回声必须吃掉**：输入法自己调 `inputMethod.switchCurrentInputMethodSubtype` 之后，系统会把同一个子类型再发回来
+  一次；照着重放 `selectScheme` 会把正在组的句子原样上屏、候选清空。`ImeSubtype` 记 `pending`（刚报上去的）
+  与 `current`（已知的系统当前项），回声只记账不落方案，同项也不重复拨。
+- **英文那条只切语言**：`english26` 的 `scheme` 留空，落到 `ImeSession.toggleChinese` 而不是 `selectScheme`——
+  同键盘上的中英键。否则「英文 → 中文」会把用户存的双拼 / 五笔顶成拼音 26。升级上来的用户系统里可能还存着
+  老 id（`chinesePinyin` / `english`），同样只认语言不认方案。
+- **主应用拨不动系统**：`switchCurrentInputMethodSubtype` 要求调用方是当前输入法，设置应用（EntryAbility 进程）
+  里切方案会失败。失败时把方案记进 prefs 的 `pendingSubtype`，扩展下次 `inputStart`（`ImeSession.syncEngine`
+  里 `ImeEngine.extension` 分支）`flushPending` 补报一次；两端都订阅了 `qingjian.settings_changed`，
+  扩展活着时这一步是即时的。
+- **待真机验**：系统设置「输入方式」是否按 `label` 各自列一行并取到图标、切完方案后键盘里 K14 的对勾是否跟着走。
+
+## 2026-12-24 切到青简后有概率切回上一个输入法（真机反馈，代码已修，待复验）
+
+- **现象**：切到青简后，系统「输入方式」列表里只有英文那条是 `input_method_config.json` 的配置，其余条目仍是上一个
+  输入法的；点那些条目直接切回上一个输入法，且是「有概率」复现。
+- **根因 1（主因，代码遗漏）**：`switchCurrentInputMethodSubtype(target)` 在系统侧（OpenHarmony `inputmethod_imf`
+  的 `js_input_method.cpp`）**只读 `target.name` 与 `target.id`**，然后按 `SwitchInputMethod(CURRENT_IME, name, id)`
+  执行——`name` 是目标输入法的**包名**，`id` 是子类型 id，`locale`/`language`/`label` 都不参与匹配。原来
+  `ImeSubtype.imeName()` 抄 `getCurrentInputMethodSubtype().name`，在切换瞬间（或主应用进程里）它可能还是上一个
+  输入法的包名，拼上我们的 `id` 去拨，系统就按 `name` 切回上一个输入法；撞不撞得上时间窗是随机的，所以有概率。
+  现在改为 `bundleManager.getBundleInfoForSelfSync(GET_BUNDLE_INFO_DEFAULT).name` 取自己的包名（读不到退回
+  `$r('app.media.foreground').bundleName`），并在 `switchTo` 拨之前先确认 `getCurrentInputMethod().name` 就是自己，
+  否则只记 `pendingSubtype` 留给扩展补报；同时加 hilog 打 `switch subtype: <self>|<id>` 与
+  `not current ime, defer subtype` 便于真机定位。
+- **根因 2（叠加，系统缓存）**：IMF 服务的 `FullImeInfoManager` 按 `userId + bundleName` 缓存子类型列表，
+  每小时才全量刷新一次，安装/更新/卸载、Bundle 扫描完成等事件才即时更新；查子类型先查缓存，缓存里没有对应
+  `subName` 才回退读 profile，于是会出现「新 profile 的一条 + 缓存里的旧条目」这种混合列表。当前工作区把
+  `bundleName` 从 `com.rqxjqr.qingjian` 改成了 `com.rqxjqr.zhenjian` 且 `versionCode` 没变、配置又从 2 条扩成
+  6 条，设备上若还留着旧包/旧缓存就会撞上。真机复验前先卸载旧包（含旧包名）、重启或重新启用输入法，
+  用 `hdc shell ime -g` / `-l` 核对当前 IME 与列表。
+- **根因 3（配置规范）**：`input_method_config.json` 的官方格式只有 `id / label / icon / locale / mode`，
+  已删掉多余的 `language` 字段。系统对新 IME 路径根本不读 `subtype.language`，而是由 `locale` 经
+  `CovertToLanguage` 推导（`zh-CN/zh-TW → chinese`、`en-US → english`、`ja-JP → ja`）；`ImeSubtype.SUBTYPES`
+  里的 `language` 只是内部对照表，已把 `japanese` 那条改成 `ja` 与系统推导一致。
+- **回调过滤**：`PanelController` 的 `setSubtype` 现把 `subtype.name` 一并传给 `ImeSubtype.onSystemSubtype`，
+  非空、不是字面量 `"undefined"` 且不是自己包名的回调直接忽略，避免切换竞态时把上一个输入法的子类型落到我们的方案上。
+- **真机日志补充（2026-12-24 19:57 抓包）**：系统按「切换输入法」拉起扩展时打的是
+  `OnSetSubtype,subtypeId: undefined`，且整个启动过程没有 `switch subtype:` 日志——说明这次并不是我们回拨
+  把输入法切回去的，而是**系统压根没给青简绑具体子类型**（`InputMethodSystemAbility::GetValidSubtype`
+  在 `subName` 为空时把 `subProp.id/name` 都写成字面量 `"undefined"` 发回来）。所以：
+  ① `onSystemSubtype` 不能把 `"undefined"` 当外家包名拦掉，遇到它只清 `current` 返回；
+  ② 新增 `ImeSubtype.ensureBound(chinese)`，在 `ImeSession.syncEngine()` 的扩展分支里（`flushPending()` 之后）
+     检查 `getCurrentInputMethodSubtype().id` 为空或 `"undefined"` 时主动 `reportLanguage` 补报一个自己的子类型
+     （中文方案若未声明成子类型如九键，回退 `pinyin26`），让系统 `ime_cfg.json` 的 `currentSubName`
+     与「输入方式」列表对齐到青简。这条日志也说明此前 `imeName()` 的竞态是真实隐患但不是本次现象的直接触发。
+
 ## 2026-12-17 M7.2 桌面候选窗浮层（代码完成，待真机验）
 
 - **面板复用与 FLAG_CANDIDATE**：单个输入法只能建一个 SOFT_KEYBOARD 面板、面板不支持子窗，桌面候选窗复用同一个
@@ -139,12 +205,12 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
   新出口只加一行声明 + 一行注册。可空配置（云端 / 语音 settings）走 null 指针 = 「没配」。
 - **设置落 ArkTS preferences（`ImePrefs`）**，不进 Rust 配置：影响候选的项（模糊音、纠错、词库域…）由 `optionsObject()` 拼成 `InputOptions` JSON
   经 `set_options` 整份交引擎（与安卓同构），键面 / 工具栏 / 主题这类纯 UI 项留在壳侧。写盘同步走 `putSync + flush`（KeyboardController 非 UI、启动早期就要读）。
-- **主应用与扩展是两个沙箱**：preferences 与学习数据都先试共享沙箱（module.json5 配了 `dataGroupIds: ["qingjian"]`，
-  `preferences.getPreferencesSync({dataGroupId})` 与 `context.getGroupDir()` 失败就退回本沙箱，不报错）。
+- **主应用与扩展是两个沙箱**：preferences 与学习数据都先试共享沙箱（module.json5 的 `dataGroupIds` 同时列出 AGC 申请到的 `group.1516753898738609178` 和开源鸿蒙自定义签名用的 `qingjian`，
+  `ImeShare` / `ImePrefs` 里的 `DATA_GROUP_IDS` 也按同一顺序逐个探测：AGC 签名机器用 `group.151...`，开源鸿蒙自定义签名机器用 `qingjian`，不能只硬编码其中一个，否则切换签名环境后旧共享沙箱打不开、会静默退回空的本沙箱；
+  `preferences.getPreferencesSync({dataGroupId})` 与 `context.getGroupDir()` 全部失败才退回本沙箱，不报错）。
   `ImeShare.init()` 拿到共享目录后会试写一次探针文件 `.qingjian_probe`（写完即删），写不进去也按共享沙箱不可用处理；
   `ImeShare.isUsable()` 是统一判断。主应用里共享沙箱不可用时，资源下载 / 删除（`AssetDownloadSettings`、`LocalModelSettings`）与词库导入
   （`DictSettings`）在弹确认框 / 打开文件选择器之前就拦下，并弹 toast + 页面提示，引导到输入法面板操作（词库导入在扩展里本来就不开放，直接提示暂不可用）。
-  **data-group-id 还没在 AGC 申请**（「开放能力管理 → 输入法应用内数据共享」，1–3 工作日），批下来前共享目录为空，跨进程中转不可用，属预期降级。
 - **共享目录是文件中转站（不承担功能实现）**：只传递数据，扩展负责真正的引擎与数据读写。主应用写的设置改动与命令进 `main-to-ime.json`
   （`settings` 快照 + `commands` 队列：导出 / 备份 / 恢复 / 清空学习数据 / 清空剪贴板 / 删词库 / 生词本查询与改动），扩展 `ImeDataSync.sync()`（onCreate）、
   收到 `qingjian.settings_changed` 广播与每次 inputStart（`ImeSession.syncEngine`）时 `ImeTransfer.consume()`：应用设置补丁到 `ImePrefs`
@@ -214,7 +280,7 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
 
 Frame JSON 驱动 UI（M1）与 Rust 位图候选条、字体清单、键盘配色（M2）。**已过 hvigor 构建，真机验收（真词库候选 / 学习落盘 / 位图与安卓对照）还没做**，验收清单见 ohos-core.md。
 
-- **框架没有 setPreviewText**：`inputMethodEngine.InputClient` 只有 insertText / deleteForward / getForward / getBackward 等，没有组字预览接口。Frame 的 `preedit` 只画在候选条（自己的面板）里，不上输入框；上屏一律 insertText，`replace` 先 deleteForward 再插。harmony-ui.md 的对接表已改。
+- **仍不接 setPreviewText（2026-12-23 复核）**：试过把组字串走 `setPreviewTextSync / finishTextPreviewSync`，用户反馈看起来像拼音直接上屏，已撤回；组字串画在候选条上方的 24vp 透明悬浮带里（同优墨 Floating 编码条，窗口向上延伸但 `avoidY`/输入热区从带底算，不占键盘高度），候选词不画逐字拼音标注，候选条只留候选词与译文、位图固定 42vp 高，工具栏从 59vp 缩到 42vp。
 - **出口对齐安卓**：M1 第一批（push/backspace/select/space/enter/escape/cleared/moveCaret/setNineKey/…）+ `hasOffer`（候选条上放着「撤销」、电话邮箱时删除先收起它们，同安卓 Composer）。`qj_render_strip` 里顺手把视口内候选按「看到过」记进生词本（同安卓 strip.rs）。
 - **ImeEngine 只剩接口位置**：类名与位置保留，实现全换成 Native 出口的薄封装；`code` 字段与演示词表删了，组字串在引擎里，壳只看 Frame 的 preedit / candidates。九宫格开关跟键盘形态走（`setMode` / `backToPrevMode` / `switchKeyboard` 里同步 `setNineKey`）。
 - **位图候选条**：`StripRenderer`（renderStrip → copyStrip 进 ArrayBuffer → `image.createPixelMapSync`）写 AppStorage，`CandidateBar` 贴图。注意 `createPixelMapSync` 的 `srcPixelFormat` 是**传入数据**的格式（渲染器出预乘 RGBA，传 RGBA_8888）、默认预乘 alpha 正好。命中区点击、拼音行 `preedit_edges` 挪光标直接用 StripMeta 的像素坐标（位图像素 = vp × density）。画不出（句柄 0 / 字体没起来）退回 ArkTS 按 Frame JSON 自画——兜底也是设置应用预览页用的路径。

@@ -1,17 +1,45 @@
 {
   "subtypes": [
     {
-      "id": "chinesePinyin",
-      "label": "$string:chinesePinyin",
+      "id": "pinyin26",
+      "label": "$string:subtype_pinyin26",
+      "icon": "$media:subtype_pinyin26",
       "locale": "zh-CN",
-      "language": "chinese",
       "mode": "lower"
     },
     {
-      "id": "english",
-      "label": "$string:english",
+      "id": "shuangpin",
+      "label": "$string:subtype_shuangpin",
+      "icon": "$media:subtype_shuangpin",
+      "locale": "zh-CN",
+      "mode": "lower"
+    },
+    {
+      "id": "wubi86",
+      "label": "$string:subtype_wubi86",
+      "icon": "$media:subtype_wubi86",
+      "locale": "zh-CN",
+      "mode": "lower"
+    },
+    {
+      "id": "zhuyin",
+      "label": "$string:subtype_zhuyin",
+      "icon": "$media:subtype_zhuyin",
+      "locale": "zh-TW",
+      "mode": "lower"
+    },
+    {
+      "id": "japanese",
+      "label": "$string:subtype_japanese",
+      "icon": "$media:subtype_japanese",
+      "locale": "ja-JP",
+      "mode": "lower"
+    },
+    {
+      "id": "english26",
+      "label": "$string:subtype_english26",
+      "icon": "$media:subtype_english26",
       "locale": "en-US",
-      "language": "english",
       "mode": "lower"
     }
   ]

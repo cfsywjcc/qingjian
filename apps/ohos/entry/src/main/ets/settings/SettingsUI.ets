@@ -4,6 +4,27 @@
  * 键盘面板里的设置页（SettingsPanel）与应用设置页共用这一套。
  */
 
+/** 二级页内部详情层的返回钩子：设置页顶栏返回与系统返回键都先问它，详情开着时只关详情、不弹整页 */
+export class SettingsBack {
+  private static detailCloser: (() => boolean) | undefined = undefined;
+
+  public static setDetailCloser(closer: () => boolean): void {
+    SettingsBack.detailCloser = closer;
+  }
+
+  public static clearDetailCloser(closer: () => boolean): void {
+    if (SettingsBack.detailCloser === closer) {
+      SettingsBack.detailCloser = undefined;
+    }
+  }
+
+  /** 当前页有详情开着就关掉并返回 true；否则返回 false 交给页面栈返回 */
+  public static closeDetail(): boolean {
+    const closer = SettingsBack.detailCloser;
+    return closer !== undefined && closer();
+  }
+}
+
 /** 分组卡片：圆角 12 白卡，内容自定 */
 @Builder
 function emptyGroupContent() {

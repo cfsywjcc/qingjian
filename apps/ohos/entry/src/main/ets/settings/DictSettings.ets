@@ -14,6 +14,9 @@ import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { DictRequestJson, TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
 
+/** 通用扩展词库缺省开着，关掉记进 disabled_dictionaries；其余领域词库缺省关着，打开记进 domains（同内核 GENERAL_DICTIONARY） */
+const GENERAL_DICT_ID = 'general';
+
 interface DictEntry {
   id: string;
   name: string;
@@ -33,6 +36,7 @@ export struct DictSettingsPage {
   allowImport: boolean = true;
   @State page: DictPage | null = null;
   @State enabledDomains: string[] = [];
+  @State disabledDicts: string[] = [];
   @State toast: string = '';
   private context: Context | undefined = undefined;
 
@@ -42,6 +46,7 @@ export struct DictSettingsPage {
       ImeTransfer.hydrateSettings();
     }
     this.enabledDomains = ImePrefs.domains();
+    this.disabledDicts = ImePrefs.disabledDictionaries();
     this.reload();
   }
 
@@ -59,8 +64,30 @@ export struct DictSettingsPage {
     }
   }
 
+  /** 某个领域词库当前是否开着（通用扩展词库看 disabled，其余看 domains） */
+  private domainOn(id: string): boolean {
+    if (id === GENERAL_DICT_ID) {
+      return this.disabledDicts.indexOf(id) < 0;
+    }
+    return this.enabledDomains.indexOf(id) >= 0;
+  }
+
   /** 开 / 关一个领域词库（随 InputOptions 交进引擎） */
   private toggleDomain(id: string, on: boolean): void {
+    if (id === GENERAL_DICT_ID) {
+      const disabled = this.disabledDicts.slice();
+      const idx = disabled.indexOf(id);
+      if (on && idx >= 0) {
+        disabled.splice(idx, 1);
+      }
+      if (!on && idx < 0) {
+        disabled.push(id);
+      }
+      this.disabledDicts = disabled;
+      ImePrefs.setDisabledDictionaries(disabled);
+      ImeSession.applyOptions();
+      return;
+    }
     const list = this.enabledDomains.slice();
     const idx = list.indexOf(id);
     if (on && idx < 0) {
@@ -162,7 +189,7 @@ export struct DictSettingsPage {
             SetSwitchRow({
               title: entry.name,
               desc: `${entry.entries} 条`,
-              on: this.enabledDomains.indexOf(entry.id) >= 0,
+              on: this.domainOn(entry.id),
               index: index,
               total: this.page !== null ? this.page.domains.length : 1,
               onChange: (on: boolean): void => {

@@ -71,7 +71,7 @@
     },
 
     "strip_cell": {
-      "type": "frame", "direction": "column", "padding": [3, 12, 3, 12],
+      "type": "frame", "direction": "column", "padding": [2, 12, 2, 12], "align_self": "center",
       "children": [
         { "type": "frame", "id": "highlight", "transition": { "duration": 100, "easing": "ease-out" },
           "when": "highlighted", "position": "absolute", "inset": [0, 2, 0, 2], "fill": "@accent", "radius": 0 },
@@ -86,7 +86,7 @@
             "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
         ] },
         { "type": "annotation", "bind": "annotation", "when": "annotations", "align_self": "center",
-          "font": { "base": "annotation", "size": 11.5, "line_height": 14 },
+          "font": { "base": "annotation", "size": 11.5, "line_height": 13 },
           "gloss": { "if": "highlighted", "then": "@hl_gloss", "else": "@gloss" },
           "fresh": { "if": "highlighted", "then": "@hl_fresh", "else": "@fresh" },
           "faint": { "if": "highlighted", "then": "@hl_faint", "else": "@faint" } }

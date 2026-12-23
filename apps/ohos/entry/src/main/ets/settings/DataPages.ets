@@ -82,10 +82,7 @@ interface StatsDetailJson {
 
 const LEARNING_LANGUAGE_NAMES: string[][] = [
   ['en', '英语'],
-  ['ja', '日语'],
-  ['es', '西班牙语'],
-  ['vi', '越南语'],
-  ['de', '德语']
+  ['off', '不显示']
 ];
 
 const PERIODS: string[] = ['今天', '近 7 天', '本月', '累计'];
@@ -1333,18 +1330,10 @@ export struct AboutSettingsPage {
       Column() {
         Column({ space: 8 }) {
           // 品牌图标（两根竹简）
-          Row({ space: 2 }) {
-            Column().width(8).height(30).borderRadius(2).backgroundColor($r('app.color.set_on_brand'))
-            Column().width(8).height(30).borderRadius(2).backgroundColor($r('app.color.set_on_brand'))
-          }
-          .width(88)
-          .height(88)
-          .borderRadius(22)
-          .backgroundColor($r('app.color.set_brand'))
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-
-          Text('青简')
+          Image($r('app.media.startIcon'))
+            .width(80).height(80)
+            .borderRadius(11)
+          Text('青简RQ')
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.set_text'))

@@ -38,6 +38,9 @@ impl Renderer {
             material_root: None,
             material_corner: None,
             root_radius: 0.0,
+            window_height: None,
+            window_min_width: None,
+            window_root: false,
         };
         let root = builder.status(spec, &frame, cells)?;
         let cell_nodes = std::mem::take(&mut builder.cell_nodes);

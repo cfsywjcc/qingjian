@@ -72,6 +72,8 @@ export struct KeyCap {
   @StorageLink(ImeState.SHIFT) shift: number = ImeState.SHIFT_OFF;
   @StorageLink(ImeState.KEY_POPUP) popup: boolean = true;
   @StorageProp(ImeState.SCHEME) scheme: string = 'pinyin26';
+  /** 键面字号档：主字与按下气泡跟着缩放，角标 / 双拼韵母等小字不跟（同安卓 KeyPainter） */
+  @StorageProp(ImeState.KEYCAP_SCALE) keycapScale: number = 1;
   /** 悬浮编辑框：开着且聚焦输入码时键面按英文（同安卓 lettersOnly） */
   @StorageProp(ImeState.EDIT_OPEN) editOpen: boolean = false;
   @StorageProp(ImeState.EDIT_FIELD) editField: string = ImeState.EDIT_FIELD_TEXT;
@@ -267,11 +269,11 @@ export struct KeyCap {
         // 当前语言大字、另一种语言小字，切到英文时大小互换
         Column({ space: 1 }) {
           Text('中')
-            .fontSize(this.chinese ? 16 : 9)
+            .fontSize(this.chinese ? 16 * this.keycapScale : 9)
             .fontWeight(this.chinese ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.chinese ? this.palBrand : this.palGloss)
           Text('英')
-            .fontSize(this.chinese ? 9 : 16)
+            .fontSize(this.chinese ? 9 : 16 * this.keycapScale)
             .fontWeight(!this.chinese ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(!this.chinese ? this.palBrand : this.palGloss)
         }
@@ -281,7 +283,7 @@ export struct KeyCap {
         // 空格键：青简文字旁边带一个语音图标（提示长按说话）
         Row({ space: 3 }) {
           Text(this.capText(this.k))
-            .fontSize(18 * this.k.fontScale)
+            .fontSize(18 * this.k.fontScale * this.keycapScale)
             .fontColor(this.inkColor())
             .maxLines(1)
           SymbolGlyph($r('sys.symbol.mic'))
@@ -316,7 +318,7 @@ export struct KeyCap {
             .fontColor(this.palGloss)
             .height(this.spInitial().length > 0 ? 10 : 0)
           Text(this.capText(this.k))
-            .fontSize(15 * this.k.fontScale)
+            .fontSize(15 * this.k.fontScale * this.keycapScale)
             .fontColor(this.inkColor())
             .maxLines(1)
           Text(this.spFinals())
@@ -329,7 +331,7 @@ export struct KeyCap {
         .justifyContent(FlexAlign.Center)
       } else {
         Text(this.capText(this.k))
-          .fontSize(18 * this.k.fontScale)
+          .fontSize(18 * this.k.fontScale * this.keycapScale)
           .fontColor(this.inkColor())
           .maxLines(1)
       }
@@ -352,7 +354,7 @@ export struct KeyCap {
       // 按下放大气泡（无候选的字母键；有候选的走下面长按气泡）
       if (this.showBubble()) {
         Text(this.bubbleText())
-          .fontSize(24)
+          .fontSize(24 * this.keycapScale)
           .fontColor(this.palText)
           .textAlign(TextAlign.Center)
           .width(Math.max(this.w, 40))

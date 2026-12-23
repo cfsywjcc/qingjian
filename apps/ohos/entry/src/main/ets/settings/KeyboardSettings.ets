@@ -131,7 +131,7 @@ export struct KeyboardSettingsPage {
         SetGroup() {
           SetSwitchRow({
             title: '监听物理键盘',
-            desc: '接蓝牙 / USB 键盘时由青简接管字母、数字与标点；关掉后按键直接交给应用',
+            desc: '接蓝牙 / USB 键盘时由青简RQ接管字母、数字与标点；关掉后按键直接交给应用',
             on: this.physKeys,
             onChange: (on: boolean): void => {
               this.physKeys = on;
@@ -153,7 +153,7 @@ export struct KeyboardSettingsPage {
               onPick: (index: number): void => {
                 this.vibrate = index;
                 ImePrefs.setNumberPub('keyVibrateLevel', index);
-                ImePrefs.setBoolPub(ImeState.KEY_SOUND, index > 0);
+                ImePrefs.toggleFlagTo(ImeState.KEY_SOUND, index > 0);
               }
             })
           }

@@ -9,6 +9,8 @@
 import { Action, KeyEvent } from '@kit.InputKit';
 import { ImeSession } from './ImeSession';
 import { ImeState } from './ImeState';
+import { ImePrefs } from './ImePrefs';
+import { NativeCandidate } from './Native';
 import { DesktopRenderer } from './DesktopRenderer';
 
 /** 键码（@ohos.multimodalInput.keyCode 摘录，26.0.0 SDK） */
@@ -39,6 +41,7 @@ const CODE_PAGE_UP: number = 2068;
 const CODE_PAGE_DOWN: number = 2069;
 const CODE_ESCAPE: number = 2070;
 const CODE_A: number = 2017;
+const CODE_F: number = 2022;
 const CODE_Z: number = 2042;
 
 /** 桌面候选窗一页的候选数（与 qingjian-shell strip::desktop::DESKTOP_PAGE 一致） */
@@ -200,6 +203,177 @@ export class PhysicalKeys {
       && PhysicalKeys.candidatesTotal() > 0;
   }
 
+  /** 这次按键对应的「上屏键」写法：space / shift+space / enter / shift+enter，或可见 ASCII 符号 */
+  private static commitKeyName(event: KeyEvent): string {
+    const code = event.key.code;
+    if (code === CODE_SPACE) {
+      return event.shiftKey ? 'shift+space' : 'space';
+    }
+    if (code === CODE_ENTER) {
+      return event.shiftKey ? 'shift+enter' : 'enter';
+    }
+    const pair = PUNCT_BY_CODE.get(code);
+    let ch = event.unicodeChar > 0 ? String.fromCodePoint(event.unicodeChar) : '';
+    if (event.shiftKey && pair !== undefined) {
+      ch = pair[1];
+    }
+    if (ch.length !== 1) {
+      return '';
+    }
+    const c = ch.charCodeAt(0);
+    const alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+    if (c <= 32 || c >= 127 || alnum || ch === "'") {
+      return '';
+    }
+    return ch;
+  }
+
+  /** 对齐 PC 的 commit_candidate / commit_raw：仅中文组句且非注音时生效；返回 null 表示照原分派走 */
+  private static tryCommitKey(event: KeyEvent): PhyDecision | null {
+    const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+    if (!chinese || !ImeState.hasComposition() || PhysicalKeys.zhuyinInput()
+      || event.ctrlKey || event.altKey || event.logoKey || event.fnKey) {
+      return null;
+    }
+    const pressed = PhysicalKeys.commitKeyName(event);
+    if (pressed.length === 0) {
+      return null;
+    }
+    const keys = ImePrefs.commitKeys();
+    const candidate = keys[0];
+    const raw = keys[1];
+    if (pressed === candidate) {
+      if (candidate === 'space') {
+        // 缺省空格：走原空格路径（移过高亮上屏高亮，否则首选）
+        return null;
+      }
+      if (PhysicalKeys.candidatesTotal() > 0) {
+        const highlight = PhysicalKeys.desktop() ? PhysicalKeys.desktopHighlight() : -1;
+        return PhysicalKeys.act(PhyAction.SELECT, '', highlight >= 0 ? highlight : 0);
+      }
+      return PhysicalKeys.act(PhyAction.ENTER);
+    }
+    if (pressed === raw) {
+      if (raw === 'enter') {
+        // 缺省回车：原回车路径就是原样上屏敲的字母（注音除外，上面已跳过）
+        return null;
+      }
+      return PhysicalKeys.act(PhyAction.ENTER);
+    }
+    if (pressed === 'space' || pressed === 'enter') {
+      // 空格或回车让给了另一项、自己又没配到上屏键：组句中吃掉不做事，免得把空格 / 换行插进应用
+      return { consume: true, action: null, text: '', index: -1 };
+    }
+    return null;
+  }
+
+  /** 当前生效的翻页键对（每对 [上一页, 下一页] 键码）：主翻页键 + 额外翻页键。
+   *  注音大千固定 [ / ]（减号等符号要留给注音），忽略设置里的其它键对 */
+  private static pagePairs(): number[][] {
+    if (PhysicalKeys.zhuyinScheme()) {
+      return [[CODE_LEFT_BRACKET, CODE_RIGHT_BRACKET]];
+    }
+    const names: string[] = [ImePrefs.pageKeys()];
+    for (const extra of ImePrefs.extraPageKeys()) {
+      if (names.indexOf(extra) < 0) {
+        names.push(extra);
+      }
+    }
+    const pairs: number[][] = [];
+    for (const name of names) {
+      if (name === '[]') {
+        pairs.push([CODE_LEFT_BRACKET, CODE_RIGHT_BRACKET]);
+      } else if (name === ',.') {
+        pairs.push([CODE_COMMA, CODE_PERIOD]);
+      } else {
+        pairs.push([CODE_MINUS, CODE_EQUALS]);
+      }
+    }
+    return pairs;
+  }
+
+  /** 这个键码在当前翻页键配置里是上一页（-1）/ 下一页（1）/ 不是翻页键（0） */
+  private static pageStep(code: number): number {
+    for (const pair of PhysicalKeys.pagePairs()) {
+      if (pair[0] === code) {
+        return -1;
+      }
+      if (pair[1] === code) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  /** 修饰键组合是否恰好等于配置项（缺省/额外修饰键都按下的不算） */
+  private static chordMatches(mod: string, ctrl: boolean, alt: boolean, shift: boolean): boolean {
+    if (mod === 'ctrl') {
+      return ctrl && !alt && !shift;
+    }
+    if (mod === 'alt') {
+      return !ctrl && alt && !shift;
+    }
+    if (mod === 'shift') {
+      return !ctrl && !alt && shift;
+    }
+    if (mod === 'shift+ctrl') {
+      return ctrl && !alt && shift;
+    }
+    if (mod === 'ctrl+alt') {
+      return ctrl && alt && !shift;
+    }
+    if (mod === 'shift+alt') {
+      return !ctrl && alt && shift;
+    }
+    return false;
+  }
+
+  /** 修饰键快捷键（对齐 PC 快捷键页）：切简繁、Ctrl+. 切标点全半角、修饰键+数字上屏译词 */
+  private static tryShortcut(event: KeyEvent): boolean {
+    const code = event.key.code;
+    const ctrl = event.ctrlKey;
+    const alt = event.altKey;
+    const shift = event.shiftKey;
+    const trad = ImePrefs.toggleTraditionalShortcut();
+    if (trad.length > 0 && code === CODE_F) {
+      const hit = (trad === 'ctrl+shift+f' && ctrl && shift && !alt)
+        || (trad === 'ctrl+alt+f' && ctrl && alt && !shift)
+        || (trad === 'alt+shift+f' && !ctrl && alt && shift);
+      if (hit) {
+        ImeSession.toggleBool(ImeState.TRAD);
+        return true;
+      }
+    }
+    if (ImePrefs.togglePunctuationShortcut() && code === CODE_PERIOD && ctrl && !alt && !shift) {
+      const cur = AppStorage.get<boolean>(ImeState.FULL_WIDTH) ?? true;
+      ImeSession.setFullWidthPunctuation(!cur);
+      return true;
+    }
+    if (ImeState.hasComposition() && !ImeState.expression()
+      && code >= CODE_DIGIT_0 + 1 && code <= CODE_DIGIT_9) {
+      const mods = ImePrefs.translationModifiers();
+      let sense = -1;
+      if (PhysicalKeys.chordMatches(mods[0], ctrl, alt, shift)) {
+        sense = 0;
+      } else if (PhysicalKeys.chordMatches(mods[1], ctrl, alt, shift)) {
+        sense = 1;
+      }
+      if (sense >= 0) {
+        const digit = code - CODE_DIGIT_0;
+        const offset = PhysicalKeys.desktop() ? PhysicalKeys.desktopPage() * DESKTOP_PAGE_SIZE : 0;
+        const index = offset + digit - 1;
+        const list = AppStorage.get<NativeCandidate[]>(ImeState.CANDIDATE_FULL) ?? [];
+        const candidate = index < list.length ? list[index] : undefined;
+        // 没有这条译文也吞掉按键不动（同 PC）
+        if (candidate !== undefined && candidate.senses.length > sense) {
+          ImeSession.selectTranslation(index, sense);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** 高亮与页码写回状态并重画浮层位图 */
   private static setDesktopState(highlight: number, page: number): void {
     AppStorage.setOrCreate(ImeState.DESKTOP_HIGHLIGHT, highlight);
@@ -219,15 +393,14 @@ export class PhysicalKeys {
 
   private static map(event: KeyEvent): PhyDecision {
     const code = event.key.code;
-    // Ctrl/Alt/Win/Fn 组合一律冒泡：系统与应用的快捷键
-    if (event.ctrlKey || event.altKey || event.logoKey || event.fnKey) {
-      return PhysicalKeys.bubble();
-    }
     if (event.action === Action.UP) {
-      // 条件键的 DOWN 消费过，UP 成对消费
+      // 条件键 / 快捷键的 DOWN 消费过，UP 成对消费（修饰键还按着也要先吃掉）
       if (PhysicalKeys.heldKeys.has(code)) {
         PhysicalKeys.heldKeys.delete(code);
         return { consume: true, action: null, text: '', index: -1 };
+      }
+      if (event.ctrlKey || event.altKey || event.logoKey || event.fnKey) {
+        return PhysicalKeys.bubble();
       }
       // Shift 单击（按下到抬起之间没敲别的键）切中英；桌面约定 Shift 中英切换
       if ((code === CODE_SHIFT_LEFT || code === CODE_SHIFT_RIGHT) && PhysicalKeys.shiftAlone) {
@@ -237,6 +410,19 @@ export class PhysicalKeys {
       return PhysicalKeys.ours(code)
         ? { consume: true, action: null, text: '', index: -1 }
         : PhysicalKeys.bubble();
+    }
+    // 修饰键快捷键（对齐 PC「快捷键」页）：切换简繁 / Ctrl+. 标点全半角 / 修饰键+数字上屏译词
+    if (event.logoKey || event.fnKey) {
+      return PhysicalKeys.bubble();
+    }
+    if (PhysicalKeys.tryShortcut(event)) {
+      PhysicalKeys.shiftAlone = false;
+      PhysicalKeys.heldKeys.add(code);
+      return { consume: true, action: null, text: '', index: -1 };
+    }
+    // 其余 Ctrl/Alt 组合一律冒泡：系统与应用的快捷键
+    if (event.ctrlKey || event.altKey) {
+      return PhysicalKeys.bubble();
     }
     if (code === CODE_SHIFT_LEFT || code === CODE_SHIFT_RIGHT) {
       // Shift 按下：开始计单击；大写不在这里切，字母事件里看 shiftKey / capsLock
@@ -286,17 +472,21 @@ export class PhysicalKeys {
       }
       return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
     }
-    // 翻页键：一般方案用 - / =（对齐参考工程 inputMethod-ohos 的 2057/2058），
-    // 注音大千改用 [ / ]——减号要留给注音的 ㄦ。
-    // 桌面候选窗有候选列表时，前一键上一页、后一键下一页；DOWN 记进 heldKeys 让 UP 成对消费。
-    // Shift 按下的 _ / +（或 { / }）是符号，不翻页。非桌面形态或没有候选列表时不当翻页——落回下面的标点分支照常输出。
-    const pageUpCode = PhysicalKeys.zhuyinScheme() ? CODE_LEFT_BRACKET : CODE_MINUS;
-    const pageDownCode = PhysicalKeys.zhuyinScheme() ? CODE_RIGHT_BRACKET : CODE_EQUALS;
-    if (code === pageUpCode || code === pageDownCode) {
-      if (!event.shiftKey && PhysicalKeys.desktop() && PhysicalKeys.hasDesktopList()) {
+    // 上屏键（PC commit_candidate / commit_raw，仅中文组句、注音除外）：可换空格 / 回车（含 Shift）或符号键
+    const commit = PhysicalKeys.tryCommitKey(event);
+    if (commit !== null) {
+      if (commit.consume) {
         PhysicalKeys.heldKeys.add(code);
-        return PhysicalKeys.act(code === pageUpCode ? PhyAction.PAGE_UP : PhyAction.PAGE_DOWN);
       }
+      return commit;
+    }
+    // 翻页键：主翻页键 + 额外翻页键（设置页配置；注音大千固定 [ / ]，减号留给 ㄦ，见 pagePairs）
+    // 桌面候选窗有候选列表时前一键上一页、后一键下一页；DOWN 记进 heldKeys 让 UP 成对消费。
+    // Shift 按下的符号不翻页；非桌面形态或没有候选列表时不当翻页——落回下面的标点分支照常输出。
+    const pageStep = PhysicalKeys.pageStep(code);
+    if (pageStep !== 0 && !event.shiftKey && PhysicalKeys.desktop() && PhysicalKeys.hasDesktopList()) {
+      PhysicalKeys.heldKeys.add(code);
+      return PhysicalKeys.act(pageStep < 0 ? PhyAction.PAGE_UP : PhyAction.PAGE_DOWN);
     }
     // 标点：优先用 unicodeChar（系统给的最终字符，; → ; 、Shift+; → :）。
     // Shift 按下时以码表上档为准——部分键盘 Shift+符号时 unicodeChar 为 0，或给的是下档字符。
@@ -335,6 +525,13 @@ export class PhysicalKeys {
       }
       case CODE_DPAD_LEFT:
       case CODE_DPAD_RIGHT: {
+        if (ImePrefs.highlightKeys() === 'leftright') {
+          if (!PhysicalKeys.desktop() || !PhysicalKeys.hasDesktopList()) {
+            return PhysicalKeys.bubble();
+          }
+          PhysicalKeys.heldKeys.add(code);
+          return PhysicalKeys.act(code === CODE_DPAD_LEFT ? PhyAction.HIGHLIGHT_UP : PhyAction.HIGHLIGHT_DOWN);
+        }
         const caret = PhysicalKeys.mapDesktopCaret(code);
         if (caret.consume) {
           PhysicalKeys.heldKeys.add(code);
@@ -369,6 +566,10 @@ export class PhysicalKeys {
     }
     const highlight = PhysicalKeys.desktopHighlight();
     const page = PhysicalKeys.desktopPage();
+    if (ImePrefs.highlightKeys() === 'leftright' && (code === CODE_DPAD_UP || code === CODE_DPAD_DOWN)) {
+      // 高亮交给 ← / → 时 ↑ / ↓ 不做事（但消费，别让应用挪光标）
+      return { consume: true, action: null, text: '', index: -1 };
+    }
     switch (code) {
       case CODE_DPAD_UP:
         // 没移过或已在第一项：不动（但消费，别让应用挪光标）
@@ -377,7 +578,7 @@ export class PhysicalKeys {
         }
         return PhysicalKeys.act(PhyAction.HIGHLIGHT_UP);
       case CODE_DPAD_DOWN:
-        // 没移过：先落在当前页第一项；到最后一项：不动
+        // 没移过时首个候选已默认点亮，↓ 直接落到第二个；到最后一项：不动
         return PhysicalKeys.act(PhyAction.HIGHLIGHT_DOWN);
       case CODE_PAGE_UP:
         if (page <= 0) {
@@ -420,16 +621,10 @@ export class PhysicalKeys {
         }
         break;
       }
-      case PhyAction.ENTER: {
-        // 桌面候选窗：移过高亮就上屏高亮候选（同空格）；没移过走回车（注音组句中上屏首选）
-        const highlight = PhysicalKeys.desktopHighlight();
-        if (PhysicalKeys.desktop() && highlight >= 0 && PhysicalKeys.hasDesktopList()) {
-          ImeSession.selectCandidate(highlight);
-        } else {
-          ImeSession.enter();
-        }
+      case PhyAction.ENTER:
+        // 回车：原样上屏敲的字母（注音组句中上屏首选），对齐 PC 的 commit_raw 缺省；高亮候选用空格上屏
+        ImeSession.enter();
         break;
-      }
       case PhyAction.BACKSPACE:
         ImeSession.backspace();
         break;
@@ -461,18 +656,17 @@ export class PhysicalKeys {
     }
   }
 
-  /** 高亮移动：方向 1 下 / -1 上。↓ 从没移过落在当前页第一项；↑ 从没移过或第一项不动；
-   *  跨过页边自动翻页（页码取新高亮所在的页） */
+  /** 高亮移动：方向 1 下 / -1 上。默认（-1）首个候选已视觉点亮，↓ 直接落到第二个；
+   *  ↑ 在没移过或第一项时不动；跨过页边自动翻页（页码取新高亮所在的页） */
   private static moveHighlight(direction: number): void {
     const total = PhysicalKeys.candidatesTotal();
     if (total === 0) {
       return;
     }
     const cur = PhysicalKeys.desktopHighlight();
-    const page = PhysicalKeys.desktopPage();
     let next: number;
     if (direction > 0) {
-      next = cur < 0 ? page * DESKTOP_PAGE_SIZE : cur + 1;
+      next = cur < 0 ? 1 : cur + 1;
       if (next >= total) {
         return;
       }

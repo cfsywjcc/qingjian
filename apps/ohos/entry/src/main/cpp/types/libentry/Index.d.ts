@@ -23,7 +23,7 @@ export const hasOffer: (handle: number) => boolean;
 export const hasFollowUps: (handle: number) => boolean;
 export const setAppearance: (handle: number, theme: string, textScale: number) => void;
 export const renderStrip: (handle: number, highlighted: number, scale: number,
-  dark: boolean, visibleWidth: number) => string | undefined;
+  dark: boolean, visibleWidth: number, hidePreedit: boolean, minWidth: number) => string | undefined;
 export const copyStrip: (handle: number, buffer: ArrayBuffer) => boolean;
 // 桌面候选窗浮层（M7.2）：renderCandidates 出 DesktopMeta JSON（vertical 竖排、highlighted 绝对下标、page 从 0 起），
 // copyCandidates 把预乘 RGBA 拷进壳备好的 ArrayBuffer

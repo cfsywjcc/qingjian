@@ -1,4 +1,4 @@
-//! 帧里的候选换成候选条要画的东西：译文只留第一条、长译文截断、emoji 与云端标记。
+//! 帧里的候选换成候选条要画的东西：候选条只画第一条译文、桌面候选窗最多两条（「 · 」分隔）、长译文截断、emoji 与云端标记。
 
 use super::*;
 use crate::frame::FrameSense;
@@ -28,7 +28,7 @@ fn candidate(text: &str, senses: &[(Option<&'static str>, &str, bool)]) -> Frame
 }
 
 #[test]
-fn only_the_first_sense_goes_under_the_word() {
+fn virtual_keyboard_keeps_only_the_first_sense() {
     let rows = rows(
         &[
             candidate(
@@ -39,6 +39,7 @@ fn only_the_first_sense_goes_under_the_word() {
             candidate("你哈", &[]),
         ],
         1.0,
+        false,
         chars,
     );
     assert_eq!(rows[0].index, "");
@@ -51,6 +52,28 @@ fn only_the_first_sense_goes_under_the_word() {
     );
     assert_eq!(rows[1].annotation[1], ("you seem".to_owned(), Tone::Fresh));
     assert!(rows[2].annotation.is_empty());
+}
+
+#[test]
+fn desktop_senses_go_under_the_word_with_a_separator() {
+    let rows = rows(
+        &[candidate(
+            "你好",
+            &[(Some("int."), "hello", false), (None, "hi", false)],
+        )],
+        1.0,
+        true,
+        chars,
+    );
+    assert_eq!(
+        rows[0].annotation,
+        vec![
+            ("int. ".to_owned(), Tone::Pos),
+            ("hello".to_owned(), Tone::Gloss),
+            (" · ".to_owned(), Tone::Separator),
+            ("hi".to_owned(), Tone::Gloss)
+        ]
+    );
 }
 
 #[test]
@@ -82,6 +105,7 @@ fn emoji_candidates_only_hold_their_place() {
             candidate("微笑", &[]),
         ],
         1.0,
+        false,
         chars,
     );
     assert_eq!(rows[0].text, "\u{3000}");
@@ -94,7 +118,7 @@ fn emoji_candidates_only_hold_their_place() {
 fn cloud_candidates_carry_the_cloud_mark() {
     let mut cloud = candidate("空间改造方案", &[]);
     cloud.cloud = true;
-    let rows = rows(&[candidate("空间", &[]), cloud], 1.0, chars);
+    let rows = rows(&[candidate("空间", &[]), cloud], 1.0, false, chars);
     assert!(!rows[0].cloud);
     assert!(rows[1].cloud);
 }

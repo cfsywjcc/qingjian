@@ -151,7 +151,7 @@ export struct FunctionsPanel {
           }
         },
         onAction: (): void => {
-          this.toast('完整设置在青简应用里');
+          this.toast('完整设置在青简RQ应用里');
         }
       })
 

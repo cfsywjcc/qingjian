@@ -16,19 +16,27 @@ pub use self::hit::StripHit;
 pub use self::meta::StripMeta;
 pub use self::painter::StripPainter;
 
-/// 译文一行最宽（点），超出的截断加省略号；与主题里候选条的译文字号一起定。
+/// 候选条译文一行最宽（点），超出的截断加省略号；与主题里候选条的译文字号一起定。
 const MAX_GLOSS_WIDTH: f32 = 120.0;
+
+/// 桌面候选窗译文一行最宽（点）：比虚拟键盘候选条宽一些，放得下两个义项（`adv. certainly · surely`），对齐 PC。
+const DESKTOP_GLOSS_WIDTH: f32 = 160.0;
 
 /// 候选条译文的字号（点），与主题 `strip_cell` 里的一致，截断时量宽度用。
 const GLOSS_SIZE: f32 = 11.5;
 
-/// 每个候选只带第一条译文（词性 + 释义），长的截断；更多的译文在长按气泡里。`text_scale` 是设置里的字号档，宽度与字号一起放大。
+/// 候选下面的译文（词性 + 释义），长的截断。`desktop` 为真（桌面候选窗）时显示最多两条，
+/// 多条之间用「 · 」分隔，同 PC；虚拟键盘候选条只画第一条——更多的可以长按看气泡。
+/// `text_scale` 是设置里的字号档，宽度与字号一起放大。
 fn rows(
     candidates: &[FrameCandidate],
     text_scale: f32,
+    desktop: bool,
     mut measure: impl FnMut(&str, f32) -> f32,
 ) -> Vec<Row> {
-    let (room, size) = (MAX_GLOSS_WIDTH * text_scale, GLOSS_SIZE * text_scale);
+    let base_width = if desktop { DESKTOP_GLOSS_WIDTH } else { MAX_GLOSS_WIDTH };
+    let (room, size) = (base_width * text_scale, GLOSS_SIZE * text_scale);
+    let sense_limit = if desktop { 2 } else { 1 };
     candidates
         .iter()
         .enumerate()
@@ -46,13 +54,24 @@ fn rows(
             }
             row.index.clear();
             row.cloud = candidate.cloud;
-            if let Some(sense) = candidate.senses.first() {
-                let pos = sense.pos.map(|pos| format!("{pos} ")).unwrap_or_default();
-                let room = room - measure(&pos, size);
-                let gloss = fit(&sense.text, room, |text| measure(text, size));
-                if !pos.is_empty() {
-                    row.annotation.push((pos, Tone::Pos));
+            let mut left = room;
+            let mut first_pos: Option<&str> = None;
+            for (index, sense) in candidate.senses.iter().take(sense_limit).enumerate() {
+                if index > 0 {
+                    row.annotation.push((" · ".to_owned(), Tone::Separator));
+                    left -= measure(" · ", size);
                 }
+                // 第二条与第一条词性相同就省掉重复的 adv. / n.，把宽度留给译词
+                if let Some(pos) = sense.pos.filter(|pos| index == 0 || first_pos != Some(*pos)) {
+                    let label = format!("{pos} ");
+                    left -= measure(&label, size);
+                    row.annotation.push((label, Tone::Pos));
+                }
+                if index == 0 {
+                    first_pos = sense.pos;
+                }
+                let gloss = fit(&sense.text, left, |text| measure(text, size));
+                left -= measure(&gloss, size);
                 let tone = if sense.fresh {
                     Tone::Fresh
                 } else {

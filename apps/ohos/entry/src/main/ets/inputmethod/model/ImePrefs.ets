@@ -13,8 +13,9 @@ import { ALL_TOOLS, ImeState, ToolDef } from './ImeState';
 import { DeviceKind } from './DeviceKind';
 import { InputOptionsJson, TransferSettingsJson } from './SettingsJson';
 
-/** 与签名 profile 的 data-group-ids 一致（开源鸿蒙 profile 为 qingjian）；不可用时 getPreferencesSync 会抛，走本地沙箱 */
-const DATA_GROUP_ID = 'qingjian';
+/** 与 module.json5 的 dataGroupIds 一致；AGC 签名用申请到的值，开源鸿蒙自定义签名用 qingjian。
+ *  运行时按顺序探测，谁被当前签名 profile 授权就用谁；都不可用时才退回本地沙箱。 */
+const DATA_GROUP_IDS: string[] = ['group.1516753898738609178', 'qingjian'];
 
 const STORE_NAME = 'qj_prefs';
 
@@ -30,6 +31,8 @@ export class ImePrefs {
   private static useGroup: boolean = false;
   /** 共享沙箱是否可用（决定设置页要不要提示「另一端不同步」） */
   public static shared: boolean = false;
+  /** 当前实际打开的 dataGroupId（重开缓存时要用同一个） */
+  private static groupId: string = '';
   /** 设置写盘后的通知钩子：主应用与输入法扩展是两个进程，另一端要靠它知道设置变了
    *  （ImeSession.init 里挂上广播，避免 ImePrefs ↔ ImeSession 循环 import） */
   public static onSettingsPersisted: (() => void) | undefined = undefined;
@@ -56,23 +59,29 @@ export class ImePrefs {
     if (ctx === undefined) {
       return false;
     }
-    try {
-      ImePrefs.store = preferences.getPreferencesSync(ctx, {
-        name: STORE_NAME,
-        dataGroupId: DATA_GROUP_ID
-      });
-      ImePrefs.useGroup = true;
-      ImePrefs.shared = true;
-      return true;
-    } catch (err) {
-      // data-group-id 还没批下来：退回本沙箱
+    for (const groupId of DATA_GROUP_IDS) {
       try {
-        ImePrefs.store = preferences.getPreferencesSync(ctx, { name: STORE_NAME });
-        ImePrefs.useGroup = false;
+        ImePrefs.store = preferences.getPreferencesSync(ctx, {
+          name: STORE_NAME,
+          dataGroupId: groupId
+        });
+        ImePrefs.useGroup = true;
+        ImePrefs.shared = true;
+        ImePrefs.groupId = groupId;
         return true;
-      } catch (inner) {
-        return false;
+      } catch (err) {
+        // 当前签名 profile 没授权这个 data-group-id，继续试下一个
       }
+    }
+    // 共享沙箱都不可用：退回本沙箱
+    try {
+      ImePrefs.store = preferences.getPreferencesSync(ctx, { name: STORE_NAME });
+      ImePrefs.useGroup = false;
+      ImePrefs.shared = false;
+      ImePrefs.groupId = '';
+      return true;
+    } catch (inner) {
+      return false;
     }
   }
 
@@ -87,7 +96,7 @@ export class ImePrefs {
     }
     try {
       if (ImePrefs.useGroup) {
-        preferences.removePreferencesFromCacheSync(ctx, { name: STORE_NAME, dataGroupId: DATA_GROUP_ID });
+        preferences.removePreferencesFromCacheSync(ctx, { name: STORE_NAME, dataGroupId: ImePrefs.groupId });
       } else {
         preferences.removePreferencesFromCacheSync(ctx, { name: STORE_NAME });
       }
@@ -129,6 +138,7 @@ export class ImePrefs {
     // 九宫格靠左 / 靠右（宽屏留白的一侧双击切换；默认靠左）
     AppStorage.setOrCreate(ImeState.NINE_SIDE, ImePrefs.nineSide());
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, ImePrefs.candidateScale());
+    AppStorage.setOrCreate(ImeState.KEYCAP_SCALE, ImePrefs.keycapScale());
     // 老版本保存的工具栏没有安全粘贴：升级后补到最前面，其余顺序不动；
     // 同时滤掉已删除的工具（如旧版的「翻译」），避免工具栏留下点不动的空格
     const savedTools = ImePrefs.filterTools(ImePrefs.getStringArray('tools', ImeState.DEFAULT_TOOLS));
@@ -285,6 +295,11 @@ export class ImePrefs {
     AppStorage.setOrCreate(ImeState.SCHEME, id);
   }
 
+  /** 繁体输出开关（功能面板「繁体」持久化，新会话建好后要重交引擎） */
+  public static traditional(): boolean {
+    return ImePrefs.getBool('trad', false);
+  }
+
   public static shuangpinScheme(): string {
     const key = ImePrefs.getString('shuangpin', 'xiaohe');
     return SHUANGPIN_KEYS.includes(key) ? key : 'xiaohe';
@@ -420,12 +435,14 @@ export class ImePrefs {
     AppStorage.setOrCreate<string[]>(ImeState.TOOLS, valid);
   }
 
+  /** 学习语言：鸿蒙版目前只有英语释义表，历史存下的其它语言一律按英语处理，避免出现没有资源的语言 */
   public static learningLanguage(): string {
-    return ImePrefs.getString('learningLanguage', 'en');
+    const value = ImePrefs.getString('learningLanguage', 'en');
+    return value === 'off' ? 'off' : 'en';
   }
 
   public static setLearningLanguage(language: string): void {
-    ImePrefs.setString('learningLanguage', language);
+    ImePrefs.setString('learningLanguage', language === 'off' ? 'off' : 'en');
   }
 
   public static theme(): string {
@@ -451,6 +468,165 @@ export class ImePrefs {
 
   public static setKeycapScale(scale: number): void {
     ImePrefs.setNumber('keycapScale', scale);
+    AppStorage.setOrCreate(ImeState.KEYCAP_SCALE, scale);
+  }
+
+  // ---------- 物理键盘快捷键（对齐 PC「快捷键」页） ----------
+
+  /** 主翻页键对：`[]` / `,.` / `-=`（缺省 `-=` 沿用鸿蒙版原行为；注音方案仍固定用 `[]`，减号留给 ㄦ） */
+  public static pageKeys(): string {
+    const v = ImePrefs.getString('pageKeys', '-=');
+    return v === '[]' || v === ',.' || v === '-=' ? v : '-=';
+  }
+
+  public static setPageKeys(pair: string): void {
+    const v = pair === '[]' || pair === ',.' || pair === '-=' ? pair : '-=';
+    ImePrefs.setString('pageKeys', v);
+  }
+
+  /** 额外翻页键（多选，`[]` / `,.` / `-=`） */
+  public static extraPageKeys(): string[] {
+    const list = ImePrefs.getStringArray('extraPageKeys', []);
+    return list.filter((p: string): boolean => p === '[]' || p === ',.' || p === '-=');
+  }
+
+  public static setExtraPageKeys(list: string[]): void {
+    const valid: string[] = ['[]', ',.', '-='];
+    ImePrefs.setStringArray('extraPageKeys', list.filter((p: string): boolean => valid.indexOf(p) >= 0));
+  }
+
+  /** 高亮移动键：updown（↑↓ 移高亮、←→ 挪拼音光标）/ leftright（←→ 移高亮） */
+  public static highlightKeys(): string {
+    return ImePrefs.getString('highlightKeys', 'updown') === 'leftright' ? 'leftright' : 'updown';
+  }
+
+  public static setHighlightKeys(mode: string): void {
+    ImePrefs.setString('highlightKeys', mode === 'leftright' ? 'leftright' : 'updown');
+  }
+
+  public static expressionKey(): string {
+    const v = ImePrefs.getString('expressionKey', 'v');
+    return v === 'v' || v === 'u' || v === 'i' ? v : 'v';
+  }
+
+  public static setExpressionKey(key: string): void {
+    ImePrefs.setString('expressionKey', key === 'v' || key === 'u' || key === 'i' ? key : 'v');
+  }
+
+  public static questionKey(): string {
+    const v = ImePrefs.getString('questionKey', 'u');
+    return v === 'v' || v === 'u' || v === 'i' ? v : 'u';
+  }
+
+  public static setQuestionKey(key: string): void {
+    ImePrefs.setString('questionKey', key === 'v' || key === 'u' || key === 'i' ? key : 'u');
+  }
+
+  public static questionMark(): boolean {
+    return ImePrefs.getBool('questionMark', false);
+  }
+
+  public static setQuestionMark(on: boolean): void {
+    ImePrefs.setBool('questionMark', on);
+  }
+
+  private static modifierValue(v: string, fallback: string): string {
+    const valid: string[] = ['ctrl', 'alt', 'shift', 'shift+ctrl', 'ctrl+alt', 'shift+alt'];
+    return valid.indexOf(v) >= 0 ? v : fallback;
+  }
+
+  /** 译词上屏修饰键（+ 候选序号 1–9）：第一 / 第二个译词，两组相同时退回 PC 缺省 ctrl / shift+ctrl */
+  public static translationModifier(): string {
+    return ImePrefs.modifierValue(ImePrefs.getString('translationMod', 'ctrl'), 'ctrl');
+  }
+
+  public static translationSecondModifier(): string {
+    return ImePrefs.modifierValue(ImePrefs.getString('translationSecondMod', 'shift+ctrl'), 'shift+ctrl');
+  }
+
+  /** 两组译词修饰键；相同则整个退回缺省（与 PC ShortcutConfig::translation_keys 一致） */
+  public static translationModifiers(): string[] {
+    const first = ImePrefs.translationModifier();
+    const second = ImePrefs.translationSecondModifier();
+    return first === second ? ['ctrl', 'shift+ctrl'] : [first, second];
+  }
+
+  public static setTranslationModifier(mod: string, second: boolean): void {
+    const own = second ? 'translationSecondMod' : 'translationMod';
+    const otherKey = second ? 'translationMod' : 'translationSecondMod';
+    const value = ImePrefs.modifierValue(mod, second ? 'shift+ctrl' : 'ctrl');
+    const oldOwn = second ? ImePrefs.translationSecondModifier() : ImePrefs.translationModifier();
+    const other = second ? ImePrefs.translationModifier() : ImePrefs.translationSecondModifier();
+    ImePrefs.setString(own, value);
+    // 两组不能相同：撞上另一组就互换，保留用户刚选的那组
+    if (value === other) {
+      ImePrefs.setString(otherKey, oldOwn === value ? (second ? 'ctrl' : 'shift+ctrl') : oldOwn);
+    }
+  }
+
+  /** 上屏键的合法取值：space / shift+space / enter / shift+enter，或一个可见 ASCII 符号（非字母数字、非引号） */
+  private static commitKeyValue(v: string, fallback: string): string {
+    if (v === 'space' || v === 'shift+space' || v === 'enter' || v === 'shift+enter') {
+      return v;
+    }
+    if (v.length === 1 && v !== "'") {
+      const c = v.charCodeAt(0);
+      const alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+      if (c > 32 && c < 127 && !alnum) {
+        return v;
+      }
+    }
+    return fallback;
+  }
+
+  /** 上屏高亮候选键（PC `commit_candidate`），缺省空格 */
+  public static commitCandidate(): string {
+    return ImePrefs.commitKeyValue(ImePrefs.getString('commitCandidate', 'space'), 'space');
+  }
+
+  /** 原样上屏敲的字母键（PC `commit_raw`），缺省回车 */
+  public static commitRaw(): string {
+    return ImePrefs.commitKeyValue(ImePrefs.getString('commitRaw', 'enter'), 'enter');
+  }
+
+  /** 两个上屏键；相同或为空时退回缺省（同 PC CommitKeys::default） */
+  public static commitKeys(): string[] {
+    const candidate = ImePrefs.commitCandidate();
+    const raw = ImePrefs.commitRaw();
+    return candidate === raw ? ['space', 'enter'] : [candidate, raw];
+  }
+
+  public static setCommitKey(key: string, raw: boolean): void {
+    const own = raw ? 'commitRaw' : 'commitCandidate';
+    const otherKey = raw ? 'commitCandidate' : 'commitRaw';
+    const value = ImePrefs.commitKeyValue(key, raw ? 'enter' : 'space');
+    const oldOwn = raw ? ImePrefs.commitRaw() : ImePrefs.commitCandidate();
+    const other = raw ? ImePrefs.commitCandidate() : ImePrefs.commitRaw();
+    ImePrefs.setString(own, value);
+    // 两项不能相同：撞上另一项就互换，保留用户刚选的那个
+    if (value === other) {
+      ImePrefs.setString(otherKey, oldOwn === value ? (raw ? 'space' : 'enter') : oldOwn);
+    }
+  }
+
+  /** Ctrl + . 切换中文标点全 / 半角 */
+  public static togglePunctuationShortcut(): boolean {
+    return ImePrefs.getBool('togglePunctShortcut', false);
+  }
+
+  public static setTogglePunctuationShortcut(on: boolean): void {
+    ImePrefs.setBool('togglePunctShortcut', on);
+  }
+
+  /** 切换简繁输出：'' 关闭 / ctrl+shift+f / ctrl+alt+f / alt+shift+f */
+  public static toggleTraditionalShortcut(): string {
+    const v = ImePrefs.getString('toggleTradShortcut', '');
+    return v === 'ctrl+shift+f' || v === 'ctrl+alt+f' || v === 'alt+shift+f' ? v : '';
+  }
+
+  public static setToggleTraditionalShortcut(combo: string): void {
+    ImePrefs.setString('toggleTradShortcut',
+      combo === 'ctrl+shift+f' || combo === 'ctrl+alt+f' || combo === 'alt+shift+f' ? combo : '');
   }
 
   public static clipboardLimit(): number {
@@ -490,6 +666,15 @@ export class ImePrefs {
     ImePrefs.setStringArray('domains', domains);
   }
 
+  /** 关掉的附加词库（含缺省打开的通用扩展词库 general，同 PC 的 [dictionaries] disabled） */
+  public static disabledDictionaries(): string[] {
+    return ImePrefs.getStringArray('disabled_dictionaries', []);
+  }
+
+  public static setDisabledDictionaries(disabled: string[]): void {
+    ImePrefs.setStringArray('disabled_dictionaries', disabled);
+  }
+
   /** 全角标点（A3「中文标点」） */
   public static fullWidthPunctuation(): boolean {
     return ImePrefs.getBool('fullWidthPunct', true);
@@ -518,9 +703,13 @@ export class ImePrefs {
       spelling_correction: ImePrefs.getBool('spellingCorrection', true),
       follow_ups: ImePrefs.getBool('followUps', true),
       domains: ImePrefs.domains(),
+      disabled_dictionaries: ImePrefs.disabledDictionaries(),
       emoji: 3,
       kaomoji: 1,
-      symbols: 1
+      symbols: 1,
+      expression: ImePrefs.expressionKey(),
+      question: ImePrefs.questionKey(),
+      question_mark: ImePrefs.questionMark()
     };
     return options;
   }
@@ -621,6 +810,7 @@ export class ImePrefs {
       tradVariant: ImePrefs.getString('tradVariant', 'taiwan'),
       fuzzy: ImePrefs.fuzzyRules(),
       domains: ImePrefs.domains(),
+      disabledDictionaries: ImePrefs.disabledDictionaries(),
       fullWidthPunct: ImePrefs.fullWidthPunctuation(),
       englishInChinese: ImePrefs.getBool('englishInChinese', true),
       learning: ImePrefs.getBool('learning', true),
@@ -650,7 +840,19 @@ export class ImePrefs {
       voiceLocalTier: ImePrefs.voiceLocalTier(),
       voiceLocalReady: ImePrefs.voiceLocalReady(),
       voiceLocalDir: ImePrefs.voiceLocalDir(),
-      tools: ImePrefs.tools()
+      tools: ImePrefs.tools(),
+      pageKeys: ImePrefs.pageKeys(),
+      extraPageKeys: ImePrefs.extraPageKeys(),
+      highlightKeys: ImePrefs.highlightKeys(),
+      expressionKey: ImePrefs.expressionKey(),
+      questionKey: ImePrefs.questionKey(),
+      questionMark: ImePrefs.questionMark(),
+      translationMod: ImePrefs.translationModifier(),
+      translationSecondMod: ImePrefs.translationSecondModifier(),
+      commitCandidate: ImePrefs.commitCandidate(),
+      commitRaw: ImePrefs.commitRaw(),
+      togglePunctShortcut: ImePrefs.togglePunctuationShortcut(),
+      toggleTradShortcut: ImePrefs.toggleTraditionalShortcut()
     };
     return snapshot;
   }
@@ -690,6 +892,9 @@ export class ImePrefs {
       }
       if (s.domains !== undefined) {
         ImePrefs.setDomains(s.domains);
+      }
+      if (s.disabledDictionaries !== undefined) {
+        ImePrefs.setDisabledDictionaries(s.disabledDictionaries);
       }
       if (s.fullWidthPunct !== undefined) {
         ImePrefs.setFullWidthPunctuation(s.fullWidthPunct);
@@ -788,6 +993,42 @@ export class ImePrefs {
       }
       if (s.tools !== undefined) {
         ImePrefs.setTools(s.tools);
+      }
+      if (s.pageKeys !== undefined) {
+        ImePrefs.setPageKeys(s.pageKeys);
+      }
+      if (s.extraPageKeys !== undefined) {
+        ImePrefs.setExtraPageKeys(s.extraPageKeys);
+      }
+      if (s.highlightKeys !== undefined) {
+        ImePrefs.setHighlightKeys(s.highlightKeys);
+      }
+      if (s.expressionKey !== undefined) {
+        ImePrefs.setExpressionKey(s.expressionKey);
+      }
+      if (s.questionKey !== undefined) {
+        ImePrefs.setQuestionKey(s.questionKey);
+      }
+      if (s.questionMark !== undefined) {
+        ImePrefs.setQuestionMark(s.questionMark);
+      }
+      if (s.translationMod !== undefined) {
+        ImePrefs.setTranslationModifier(s.translationMod, false);
+      }
+      if (s.translationSecondMod !== undefined) {
+        ImePrefs.setTranslationModifier(s.translationSecondMod, true);
+      }
+      if (s.commitCandidate !== undefined) {
+        ImePrefs.setCommitKey(s.commitCandidate, false);
+      }
+      if (s.commitRaw !== undefined) {
+        ImePrefs.setCommitKey(s.commitRaw, true);
+      }
+      if (s.togglePunctShortcut !== undefined) {
+        ImePrefs.setTogglePunctuationShortcut(s.togglePunctShortcut);
+      }
+      if (s.toggleTradShortcut !== undefined) {
+        ImePrefs.setToggleTraditionalShortcut(s.toggleTradShortcut);
       }
     } finally {
       ImePrefs.applyingRemote = prev;

@@ -38,6 +38,8 @@ impl Builder<'_> {
             return Ok(());
         };
         // 第一个实例化的框就是窗口根节点
+        let is_window_root = self.window_root;
+        self.window_root = false;
         let material = self.material_root.take();
         let radius = match (&material, self.material_corner) {
             (Some(_), Some(corner)) => corner,
@@ -93,8 +95,12 @@ impl Builder<'_> {
                         None => self.node(child, ctx, &BoxSpec::default(), &mut nodes)?,
                     }
                 }
-                self.scene
-                    .node(layout_style::flex(base, *direction), visual, &nodes)?
+                let mut flex_style = layout_style::flex(base, *direction);
+                if is_window_root && self.window_height.is_some() {
+                    // 固定高的候选条：内容少一行（没译文）时整块内容在条内上下居中，不贴着顶留空底
+                    flex_style.justify_content = JustifyContent::CENTER;
+                }
+                self.scene.node(flex_style, visual, &nodes)?
             }
         };
         // 垫了材质的窗口由系统画阴影

@@ -10,6 +10,7 @@ use crate::options::InputOptions;
 impl Session {
     /// 换模糊音、标点全半角、中英混输、学习语言、学习开关、繁体字形、附加词库、分次选词、拼写纠错、上屏后联想这几项；组句中的候选跟着重算。
     pub fn set_options(&mut self, options: &InputOptions) -> Frame {
+        self.engine.set_mode_keys(options.mode_keys());
         self.engine.set_fuzzy(options.fuzzy_rules());
         self.engine
             .set_full_width_punctuation(options.full_width_punctuation);

@@ -13,9 +13,10 @@ import { VoicePage } from './NetworkSettings';
 import { HandwritingSettingsPage } from './HandwritingSettings';
 import { InputSettingsPage } from './InputSettings';
 import { KeyboardSettingsPage } from './KeyboardSettings';
+import { ShortcutSettingsPage } from './ShortcutSettings';
 import { LicensesPage } from './LicensesPage';
 import { PrivacyPolicyView } from './PrivacyPage';
-import { SetGroupTitle, SetHeader } from './SettingsUI';
+import { SetGroupTitle, SetHeader, SettingsBack } from './SettingsUI';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
@@ -27,6 +28,7 @@ const TITLES: string[][] = [
   ['input', '输入'],
   ['handwrite', '手写'],
   ['keyboard', '键盘'],
+  ['shortcut', '快捷键'],
   ['appearance', '外观'],
   ['dict', '词库'],
   ['clipboard', '剪贴板'],
@@ -44,7 +46,7 @@ const QUICK_TOGGLES: string[][] = [
   [ImeState.KEY_SOUND, '按键震动', ''],
   [ImeState.KEY_CLICK_SOUND, '按键声音', ''],
   [ImeState.KEY_POPUP, '按键气泡', '按下字母时在上面放大显示'],
-  ['physKeys', '监听物理键盘', '接蓝牙 / USB 键盘时由青简接管字母、数字与标点；关掉后按键直接交给应用'],
+  ['physKeys', '监听物理键盘', '接蓝牙 / USB 键盘时由青简RQ接管字母、数字与标点；关掉后按键直接交给应用'],
   [ImeState.FULL_FIT, '开源鸿蒙适配', '开源鸿蒙没有系统底栏时自画一条：左切换输入法，右手写'],
   [ImeState.KEEP_CHINESE, '换语言时保留中文', '开着时总在中文和选的语言之间切']
 ];
@@ -85,10 +87,10 @@ export struct SettingsNav {
   /** 面板里的一级入口：输入统计 / 语音识别 / 数据只在主应用里，扩展里不列 */
   private rootPages(): string[] {
     if (!this.allowImport) {
-      return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard',
+      return ['input', 'handwrite', 'keyboard', 'shortcut', 'appearance', 'dict', 'clipboard',
         'assets', 'about'];
     }
-    return ['input', 'handwrite', 'keyboard', 'appearance', 'dict', 'clipboard', 'voice',
+    return ['input', 'handwrite', 'keyboard', 'shortcut', 'appearance', 'dict', 'clipboard', 'voice',
       'stats', 'assets', 'data', 'about'];
   }
 
@@ -223,6 +225,8 @@ export struct SettingsNav {
       HandwritingSettingsPage()
     } else if (this.topPage() === 'keyboard') {
       KeyboardSettingsPage()
+    } else if (this.topPage() === 'shortcut') {
+      ShortcutSettingsPage()
     } else if (this.topPage() === 'appearance') {
       AppearanceSettingsPage()
     } else if (this.topPage() === 'dict') {
@@ -289,6 +293,10 @@ export struct SettingsNav {
 
   /** 顶栏返回：栈里还有页就弹一层；只剩一层时——应用里关二级页，面板里回到根列表（根列表的返回才回键盘） */
   public popOrClose(): void {
+    // 有的二级页打开了内部详情（如开源许可条目）：顶栏返回先关详情，再弹页
+    if (SettingsBack.closeDetail()) {
+      return;
+    }
     if (this.stack.length > 1) {
       this.stack.pop();
       return;

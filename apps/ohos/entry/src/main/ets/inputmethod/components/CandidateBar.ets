@@ -4,9 +4,9 @@
  * 引擎没装好或画不出来时退回 ArkTS 自画（快照里带的帧数据）。
  * 右端 › 进候选展开；点候选上屏、点译文上译文、点拼音行挪光标。
  *
- * 布局对标安卓 CandidateStrip：条高 = 62 × max(1, 候选字号档)，工具栏同高；
- * 位图按 1:1（px ↔ vp×density）原尺寸贴，拼音行钉在视口顶端不随候选滚动，
- * 候选 + 译文那截在 Scroll 里横滑。长按候选弹译词气泡（盖在键盘第一行上）。
+ * 布局对标优墨默认候选条：条高 = 42 × max(1, 候选字号档)，与工具栏同高；
+ * 组字串不占候选条（在面板顶部 24vp 透明悬浮带里浮在候选条上方），候选不画逐字拼音标注，
+ * 位图按 1:1（px ↔ vp×density）原尺寸贴，候选 + 译文那截在 Scroll 里横滑。长按候选弹译词气泡（盖在键盘第一行上）。
  *
  * 只订阅 ImeState.STRIP 一个键，位图与命中区来自同一份快照，一次按键一次重建。
  */
@@ -64,16 +64,20 @@ export struct CandidateBar {
     return AppStorage.get<NativeCandidate[]>(ImeState.CANDIDATE_FULL) ?? [];
   }
 
-  /** 条内容高度（vp）：同安卓 62 × max(1, 字号档)，工具栏、候选条共用 */
+  /** 条内容高度（vp）：组字串移到候选条上方悬浮带、候选不画逐字拼音标注，只留候选词与译文，
+   *  高度从 59 收到 42（× max(1, 字号档)），与工具栏完全等高 */
   private contentH(): number {
-    return 59 * Math.max(1, this.candScale);
+    return 42 * Math.max(1, this.candScale);
   }
 
-  /** 位图是不是「拼音行 + 候选行」两截：只有这时才钉拼音、滚候选。
-   *  切不出候选（位图只有拼音行）这类退化形状走整张贴，不做两份叠加。 */
-  private hasTwoRows(): boolean {
-    const h = this.pinyinH();
-    return h > 0 && h < this.bmpH();
+  /** 位图里有候选行：候选 + 译文那截要横滑。组字串移到上方悬浮带后位图里没有拼音行，
+   *  candidates_top 是 0，这时跳过钉拼音、只滚候选。 */
+  private hasCandidates(): boolean {
+    const meta = this.meta();
+    if (meta === null) {
+      return false;
+    }
+    return meta.height > meta.candidates_top;
   }
 
   /** 拼音行高（vp）：钉在视口顶端，位图里候选行以上那截 */
@@ -353,24 +357,27 @@ export struct CandidateBar {
           if (this.strip !== null && this.strip.pm !== null) {
             // 位图候选条：上截拼音钉住，下截候选 + 译文横滑（同安卓 CandidateStrip）
             Column() {
-              if (this.hasTwoRows()) {
-                // 拼音行：整张位图裁出顶端那截，不进 Scroll，所以不随候选滚
-                Stack({ alignContent: Alignment.TopStart }) {
-                  Image(this.strip.pm)
-                    .width(this.bmpW())
-                    .height(this.bmpH())
-                    .objectFit(ImageFit.None)
-                    .draggable(false)
-                    // 每次按键都换一张新 PixelMap；Image 缺省异步加载，换源那一帧先画占位（空白）
-                    // 就是「候选条闪一下」。官方 d.ts：出现加载闪烁时设 syncLoad(true)。
-                    .syncLoad(true)
+              if (this.hasCandidates()) {
+                // 拼音行：整张位图裁出顶端那截，不进 Scroll，所以不随候选滚。
+                // 组字串改画在输入框预览里时没有拼音行，这一截直接省掉。
+                if (this.pinyinH() > 0) {
+                  Stack({ alignContent: Alignment.TopStart }) {
+                    Image(this.strip.pm)
+                      .width(this.bmpW())
+                      .height(this.bmpH())
+                      .objectFit(ImageFit.None)
+                      .draggable(false)
+                      // 每次按键都换一张新 PixelMap；Image 缺省异步加载，换源那一帧先画占位（空白）
+                      // 就是「候选条闪一下」。官方 d.ts：出现加载闪烁时设 syncLoad(true)。
+                      .syncLoad(true)
+                  }
+                  .width('100%')
+                  .height(this.pinyinH())
+                  .clip(true)
+                  .onClick((event: ClickEvent): void => {
+                    this.onTapPinyin(event.x, event.y);
+                  })
                 }
-                .width('100%')
-                .height(this.pinyinH())
-                .clip(true)
-                .onClick((event: ClickEvent): void => {
-                  this.onTapPinyin(event.x, event.y);
-                })
 
                 // 候选 + 译文：同一张位图往上挪拼音行的高度，只露出下面那截
                 // Scroller 从构造参数绑进 Scroll（这个 SDK 没有 .scroller() 属性）
@@ -421,7 +428,7 @@ export struct CandidateBar {
                 })
               } else {
                 // 退化形状整张贴：位图只有拼音行（切不出候选）时不钉、不滚、不叠第二份，
-                // 那套「钉 + 滚」在这种位图上会把拼音行画两道、字底下多出一条位图边
+                // 那套「钉 + 滚」在这种位图上会把拼音行画两道、字底下多出一条位图边（也没有候选可滚）
                 Stack({ alignContent: Alignment.TopStart }) {
                   Image(this.strip.pm)
                     .width(this.bmpW())

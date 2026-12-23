@@ -28,7 +28,8 @@ char *qj_set_traditional(int64_t handle, int on);
 int qj_has_offer(int64_t handle);
 int qj_has_follow_ups(int64_t handle);
 void qj_set_appearance(int64_t handle, const char *theme, float text_scale);
-char *qj_render_strip(int64_t handle, int highlighted, float scale, int dark, int visible_width);
+char *qj_render_strip(int64_t handle, int highlighted, float scale, int dark, int visible_width,
+                      int hide_preedit, int min_width);
 int qj_copy_strip(int64_t handle, void *buf, int len);
 // M7.2：桌面候选窗浮层
 char *qj_render_candidates(int64_t handle, int vertical, int highlighted, int page, float scale, int dark);
@@ -329,22 +330,27 @@ napi_value SetAppearance(napi_env env, napi_callback_info info) {
 }
 
 napi_value RenderStrip(napi_env env, napi_callback_info info) {
-    napi_value args[5] = {nullptr};
+    napi_value args[7] = {nullptr};
     int64_t handle = 0;
     double highlighted = -1;
     double scale = 1.0;
     bool dark = false;
     double visible_width = 0;
-    if (!GetArgs(env, info, 5, args) || !GetHandle(env, args[0], &handle) ||
+    bool hide_preedit = false;
+    double min_width = 0;
+    if (!GetArgs(env, info, 7, args) || !GetHandle(env, args[0], &handle) ||
         napi_get_value_double(env, args[1], &highlighted) != napi_ok ||
         napi_get_value_double(env, args[2], &scale) != napi_ok ||
         napi_get_value_bool(env, args[3], &dark) != napi_ok ||
-        napi_get_value_double(env, args[4], &visible_width) != napi_ok) {
+        napi_get_value_double(env, args[4], &visible_width) != napi_ok ||
+        napi_get_value_bool(env, args[5], &hide_preedit) != napi_ok ||
+        napi_get_value_double(env, args[6], &min_width) != napi_ok) {
         return GetUndefined(env);
     }
     char *json = qj_render_strip(handle, static_cast<int>(highlighted),
                                  static_cast<float>(scale), dark ? 1 : 0,
-                                 static_cast<int>(visible_width));
+                                 static_cast<int>(visible_width), hide_preedit ? 1 : 0,
+                                 static_cast<int>(min_width));
     return MakeFrame(env, json);
 }
 

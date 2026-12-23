@@ -128,6 +128,42 @@ impl Renderer {
         scale: f32,
         now: Instant,
     ) -> Result<Rendered, RenderError> {
+        self.render_inner(frame, layout, theme, scale, now, None, None)
+    }
+
+    /// 同 [`Self::render`]，但把根节点高度固定为 `height`（点）、最小宽度设为 `min_width`（点）：
+    /// 候选条位图始终和工具栏等高、至少铺满屏幕宽，内容少（无译文 / 英文帧）时由条底色补满，
+    /// 上下居中，不会露出一截别的底色或边界黑边。
+    pub fn render_with_height(
+        &mut self,
+        frame: &Frame,
+        layout: Layout,
+        theme: &Theme,
+        scale: f32,
+        height: f32,
+        min_width: Option<f32>,
+    ) -> Result<Rendered, RenderError> {
+        self.render_inner(
+            frame,
+            layout,
+            theme,
+            scale,
+            Instant::now(),
+            Some(height),
+            min_width,
+        )
+    }
+
+    fn render_inner(
+        &mut self,
+        frame: &Frame,
+        layout: Layout,
+        theme: &Theme,
+        scale: f32,
+        now: Instant,
+        window_height: Option<f32>,
+        window_min_width: Option<f32>,
+    ) -> Result<Rendered, RenderError> {
         self.text().use_families(theme.families());
         self.stage.set_animations(theme.animations());
         let material = theme
@@ -150,6 +186,9 @@ impl Renderer {
             material_root: material.map(|spec| spec.tint.clone()),
             material_corner: self.material_corner,
             root_radius: 0.0,
+            window_height,
+            window_min_width,
+            window_root: false,
         };
         let root = builder.window(frame, layout)?;
         let locked_dark = theme.locked_dark();

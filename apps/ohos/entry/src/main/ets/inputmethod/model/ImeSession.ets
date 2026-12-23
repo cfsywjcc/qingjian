@@ -1,14 +1,14 @@
-/**
+﻿/**
  * 按键动作统一入口：所有子组件的按键都调到这里，再由它调 ImeEngine（Rust NAPI）出 Frame、
  * 把 Frame 翻成 InputClient 调用（commit → insertText、replace → 先删后插）并写 AppStorage。
  * UI 组件不直接碰框架接口。引擎没装好时字母原样上屏。
  */
-import { inputMethod } from '@kit.IMEKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { ImeState } from './ImeState';
 import { ImeEngine } from './ImeEngine';
 import { ImePrefs } from './ImePrefs';
+import { ImeSubtype } from './ImeSubtype';
 import { NativeFrame } from './Native';
 import { PanelController } from './PanelController';
 import { PhysicalDevice } from './PhysicalDevice';
@@ -86,6 +86,10 @@ export class ImeSession {
     ImeState.init();
     Palette.refresh();
     ImeSession.subscribeSettingsChanged();
+    // 系统侧换了输入方式（子类型）：落到方案上，见 ImeSubtype
+    ImeSubtype.onSystemChange = (id: string): void => {
+      ImeSession.applySubtype(id);
+    };
     // 备份恢复完成后（异步）重新同步方案 / 外观 / 语音
     ImeTransfer.onRestored = (): void => {
       ImeSession.syncEngine();
@@ -187,6 +191,12 @@ export class ImeSession {
     }
     // 另一端进程（主应用设置页）可能刚写盘：重读 prefs，别拿旧缓存同步
     ImePrefs.reload();
+    // 主应用里切过方案（当时不是当前输入法，拨不动系统）：这里补报一次
+    if (ImeEngine.extension) {
+      ImeSubtype.flushPending();
+      // 系统按「切换输入法」进来时可能没绑具体子类型（id/name 都是 "undefined"），补报一个自己的
+      ImeSubtype.ensureBound(AppStorage.get<boolean>(ImeState.CHINESE) ?? true);
+    }
     // 主题 / 候选字号 / 配色可能刚被另一端改过（快照里没有 AppStorage 键的也要刷新）
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, ImePrefs.candidateScale());
     Palette.refresh();
@@ -214,6 +224,8 @@ export class ImeSession {
     PanelController.applyKeyboardScale();
     // 中英状态与引擎对齐（进程重启后 AppStorage 回中文缺省，引擎也是中文）
     ImeSession.applyFrame(ImeEngine.setEnglishMode(!(AppStorage.get<boolean>(ImeState.CHINESE) ?? true)));
+    // 繁体开关存过盘的要重新交一次引擎（新会话默认简体，不补的话重启后要再点一次才生效）
+    ImeSession.applyFrame(ImeEngine.setTraditional(ImePrefs.traditional()));
     ShuangpinKeys.refresh();
     // 剪贴板历史与常用语从盘里读进来（面板打开时也会再刷）
     ClipboardStore.reload();
@@ -1022,13 +1034,8 @@ export class ImeSession {
       AppStorage.setOrCreate(ImeState.PREV_MODE, back);
       AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
     }
-    inputMethod.switchCurrentInputMethodSubtype({
-      id: next ? 'chinesePinyin' : 'english',
-      name: $r('app.media.foreground').bundleName,
-      locale: next ? 'zh-CN' : 'en-US',
-      language: next ? 'chinese' : 'english',
-    }).catch((): void => {
-    });
+    // 系统那边的输入方式跟着切（中文回当前方案，英文切英文子类型）；拨不动时留给扩展补报
+    ImeSubtype.reportLanguage(next);
   }
 
   /** 切换键盘形态（26 键 ↔ 九宫格 ↔ 面板）；面板类形态记下来源便于返回 */
@@ -1466,8 +1473,11 @@ export class ImeSession {
     }
   }
 
-  /** 切换输入方案（输入方式面板 K14 与 A3 输入页）：方案持久化并同步进引擎 */
-  public static selectScheme(id: string): void {
+  /**
+   * 切换输入方案（输入方式面板 K14 与 A3 输入页）：方案持久化并同步进引擎。
+   * `report` 关着时不回拨系统子类型——那是系统选过来的，拨回去就是回声。
+   */
+  public static selectScheme(id: string, report: boolean = true): void {
     ImePrefs.setScheme(id);
     // 英文方案切英文态，其余方案回中文态
     const english = id === 'english26';
@@ -1489,6 +1499,30 @@ export class ImeSession {
     }
     ImeSession.syncNineKey();
     PanelController.applyKeyboardScale();
+    if (report) {
+      ImeSubtype.report(id);
+    }
+  }
+
+  /**
+   * 系统设置里选了一个输入方式（子类型）：落成方案。已经是它就不重放——
+   * 重放一次方案切换会把正在组的句子原样上屏、候选清空。
+   * 英文那条只切中英（同中英键），不动用户选的中文方案。
+   */
+  public static applySubtype(id: string): void {
+    const chinese = ImeSubtype.chineseOf(id);
+    if (chinese === undefined) {
+      return;
+    }
+    const scheme = ImeSubtype.schemeOf(id);
+    if (scheme.length > 0 && scheme !== ImePrefs.scheme()) {
+      ImeSession.selectScheme(scheme, false);
+      return;
+    }
+    const chineseNow = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+    if (chinese !== chineseNow) {
+      ImeSession.toggleChinese();
+    }
   }
 
   /** 键盘高度缩放（0.8–1.3），并让面板跟着改高；持久化 */
@@ -1506,6 +1540,7 @@ export class ImeSession {
     }
     if (key === ImeState.FULL_FIT) {
       // 底栏出现 / 消失要连着面板高度与键盘扣高一起变
+      void PanelController.refreshSystemBottom(true);
       PanelController.applyKeyboardScale();
     }
     if (key === ImeState.STATUS_BAR) {
@@ -1517,6 +1552,7 @@ export class ImeSession {
   /** 开源鸿蒙适配开关（设置页直接设值，不翻转）：底栏出现 / 消失连着面板高度一起变 */
   public static setFullFit(on: boolean): void {
     ImePrefs.toggleFlagTo(ImeState.FULL_FIT, on);
+    void PanelController.refreshSystemBottom(true);
     PanelController.applyKeyboardScale();
   }
 
@@ -1687,6 +1723,24 @@ export class ImeSession {
   private static desktopView(): boolean {
     return (AppStorage.get<boolean>(ImeState.PHYS_KB) ?? false)
       && !(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false);
+  }
+
+  /** 面板在桌面候选窗 / 虚拟键盘之间切换后，用引擎里现成的组句状态重画对应的候选视图。
+   *  切换本身没有新按键帧，不补这一次的话：桌面切虚拟时候选条没位图（有组字却看不到候选），
+   *  虚拟切回桌面时桌面候选窗只留着旧快照。 */
+  public static refreshSurface(): void {
+    const composing = ImeState.hasComposition()
+      || (AppStorage.get<boolean>(ImeState.HAS_CANDIDATES) ?? false);
+    if (!composing || ImeEngine.handle === 0) {
+      return;
+    }
+    if (ImeSession.desktopView()) {
+      DesktopRenderer.update();
+      PanelController.syncDesktopSize();
+    } else {
+      StripRenderer.resetHighlight();
+      StripRenderer.update();
+    }
   }
 
   /** 把 Core 的一帧翻译成壳的动作：先上屏（replace 是先删光标前几个字符），再写界面状态与位图；

@@ -74,7 +74,7 @@ export struct SymbolPanel {
 
   /** 候选条占高（vp）：同 CandidateBar.contentH + 上下内边距 */
   private barH(): number {
-    return this.hasBar() ? 59 * Math.max(1, this.candScale) + 11 : 0;
+    return this.hasBar() ? 42 * Math.max(1, this.candScale) + 11 : 0;
   }
 
   /** 一格高度：正好排 4 行，多出来的上下滑 */

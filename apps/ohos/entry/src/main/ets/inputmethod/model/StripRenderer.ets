@@ -47,8 +47,13 @@ export class StripRenderer {
     const panelW = AppStorage.get<number>(ImeState.PANEL_W) ?? 360;
     const visibleWidth = Math.floor(
       (panelW - STRIP_PAD_VP * 2 - EXPAND_SLOT_VP) * density);
+    // 位图宽度至少铺满整块面板/屏幕宽，候选少时不露边界
+    const minWidth = Math.ceil(panelW * density);
+    const preedit = AppStorage.get<string>(ImeState.PREEDIT) ?? '';
+    // 鸿蒙候选条不再单占一行显示组字串：组字串浮在候选条上方的透明带里，
+    // 候选条只画候选词与译文、位图固定 42vp 高（与工具栏一致）
     const strip = Native.renderStrip(handle, StripRenderer.highlight, density,
-      Palette.dark, visibleWidth);
+      Palette.dark, visibleWidth, true, minWidth);
     if (strip === null || strip.width <= 0 || strip.height <= 0) {
       StripRenderer.clear();
       return;
@@ -81,7 +86,7 @@ export class StripRenderer {
     snap.background = strip.background === 0
       ? (AppStorage.get<string>(ImeState.PAL_KEY) ?? '#FFFFFF')
       : Palette.hex(strip.background);
-    snap.preedit = AppStorage.get<string>(ImeState.PREEDIT) ?? '';
+    snap.preedit = preedit;
     snap.candidates = ImeState.candidates();
     snap.notice = AppStorage.get<string>(ImeState.NOTICE) ?? '';
     AppStorage.setOrCreate<object>(ImeState.STRIP, snap);

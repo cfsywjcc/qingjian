@@ -30,7 +30,11 @@ export class DesktopRenderer {
       return;
     }
     const density = PanelController.densityDPI / 160;
-    const highlight = AppStorage.get<number>(ImeState.DESKTOP_HIGHLIGHT) ?? -1;
+    const stored = AppStorage.get<number>(ImeState.DESKTOP_HIGHLIGHT) ?? -1;
+    const candidates = AppStorage.get<string[]>(ImeState.CANDIDATE_KEY) ?? [];
+    // 用户还没用方向键移过高亮（-1）时视觉上默认点亮首个候选：状态仍保留 -1，
+    // 这样空格 / 回车在「没移过」时的原有语义（尤其在英文态和联想词上）不受影响
+    const highlight = stored < 0 && candidates.length > 0 ? 0 : stored;
     const page = AppStorage.get<number>(ImeState.DESKTOP_PAGE) ?? 0;
     const meta = Native.renderCandidates(handle, true, highlight, page, density, Palette.dark);
     if (meta === null || meta.width <= 0 || meta.height <= 0) {

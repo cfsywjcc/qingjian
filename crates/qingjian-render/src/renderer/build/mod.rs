@@ -63,6 +63,15 @@ pub(super) struct Builder<'a> {
 
     /// 根节点的圆角（像素），壳按它裁材质。
     pub(super) root_radius: f32,
+
+    /// 根节点的固定高度（点），候选条用来和工具栏保持等高；`None` 按内容撑开。
+    pub(super) window_height: Option<f32>,
+
+    /// 根节点的最小宽度（点），候选条至少铺满屏幕宽，避免露出边界黑边。
+    pub(super) window_min_width: Option<f32>,
+
+    /// 正在实例化窗口根节点（只对根 frame 生效一次，用来给它加垂直居中）。
+    pub(super) window_root: bool,
 }
 
 impl Builder<'_> {
@@ -74,7 +83,20 @@ impl Builder<'_> {
             Layout::Horizontal => &windows.horizontal,
             Layout::Strip => &windows.strip,
         };
-        self.root(spec, Context::new(&clip::shown(frame)))
+        let over = BoxSpec {
+            height: self.window_height,
+            min_width: self.window_min_width,
+            ..BoxSpec::default()
+        };
+        self.window_root = true;
+        let root = self.root(spec, &over, Context::new(&clip::shown(frame)))?;
+        self.window_root = false;
+        // 固定高度的候选条根节点自己裁剪：位图包围盒以根节点为准，子节点（译文行等）哪怕
+        // 因取整/字号档溢出一点也不会把位图撑高，有译文/没译文时高度保持一致
+        if self.window_height.is_some() {
+            self.scene.set_clip(root, 0.0);
+        }
+        Ok(root)
     }
 
     /// 状态条的根节点（主题写了 `status.root`）：格子按 `cells` 展开，各格的盒子记在 [`Self::cell_nodes`]。
@@ -84,13 +106,18 @@ impl Builder<'_> {
         frame: &Frame,
         cells: &[StatusCell],
     ) -> Result<NodeId, RenderError> {
-        self.root(spec, Context::status(frame, cells))
+        self.root(spec, &BoxSpec::default(), Context::status(frame, cells))
     }
 
     /// 实例化根模板；什么都没产出（条件不成立）时给一个空节点。
-    fn root(&mut self, spec: &NodeSpec, ctx: Context) -> Result<NodeId, RenderError> {
+    fn root(
+        &mut self,
+        spec: &NodeSpec,
+        over: &BoxSpec,
+        ctx: Context,
+    ) -> Result<NodeId, RenderError> {
         let mut out = Vec::with_capacity(1);
-        self.node(spec, ctx, &BoxSpec::default(), &mut out)?;
+        self.node(spec, ctx, over, &mut out)?;
         let root = match out.first() {
             Some(&root) => root,
             None => self

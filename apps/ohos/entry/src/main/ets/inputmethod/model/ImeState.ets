@@ -18,6 +18,10 @@ export const FLOAT_BAR_VP: number = 30;
  *  状态栏/通知栏区域摸不到，底部这条保证仍能把窗口拖回来；面板加高与键区扣高同样共用它 */
 export const FLOAT_BOTTOM_BAR_VP: number = 26;
 
+/** 候选条上方悬浮显示组字拼音的透明带高度（vp）：同优墨编码悬浮条 24vp；
+ *  面板窗口向上延伸、键区同步扣高，但系统避让线从带底开始，不占键盘高度，也不写进输入框 */
+export const PREEDIT_BAND_VP: number = 24;
+
 /** 剪贴板条目 */
 export class ClipItem {
   public text: string = '';
@@ -197,10 +201,16 @@ export class ImeState {
   public static readonly KB_SCALE: string = 'imeKbScale';
   /** 悬浮键盘：面板为悬浮态（可拖动），宽屏上也不做左右分离 */
   public static readonly KB_FLOAT: string = 'imeKbFloat';
+  /** 悬浮键盘正被拖到屏幕底部停靠区：显示停靠提示，松手吸附回固定键盘 */
+  public static readonly FLOAT_DOCK: string = 'imeFloatDock';
+  /** 面板底部系统保留区域的高度（vp）：键盘背景色铺满，和键盘主体连成一片 */
+  public static readonly SYS_BOTTOM_VP: string = 'imeSysBottomVp';
   /** 九宫格靠左 / 靠右（宽屏留白的一侧双击切换，默认靠左）：'left' | 'right' */
   public static readonly NINE_SIDE: string = 'imeNineSide';
   /** 候选字号档（0.85/1/1.15/1.3）：候选条、工具栏的高度都跟它走（同安卓 62dp×max(1,档)） */
   public static readonly CANDIDATE_SCALE: string = 'imeCandidateScale';
+  /** 键面字号档（0.85/1/1.15/1.3）：键上的主字与按下气泡跟它缩放（同安卓键面字号） */
+  public static readonly KEYCAP_SCALE: string = 'imeKeycapScale';
   /** 繁体输出 */
   public static readonly TRAD: string = 'imeTrad';
   /** 按键震动 */
@@ -398,6 +408,7 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.VOICE_HOLD_TEXT, '');
     AppStorage.setOrCreate(ImeState.NINE_SIDE, 'left');
     AppStorage.setOrCreate(ImeState.CANDIDATE_SCALE, 1);
+    AppStorage.setOrCreate(ImeState.KEYCAP_SCALE, 1);
     AppStorage.setOrCreate(ImeState.TRAD, false);
     AppStorage.setOrCreate(ImeState.KEY_SOUND, true);
     AppStorage.setOrCreate(ImeState.KEY_CLICK_SOUND, true);
@@ -542,13 +553,16 @@ export class ImeState {
     ImeState.setCode(composing ? frame.preedit : '');
     ImeState.setString(ImeState.PREEDIT, frame.preedit);
     ImeState.setNumber(ImeState.PREEDIT_CURSOR, frame.preedit_cursor);
-    // 每个候选的第一条译文（展开面板词下面那行），写法同安卓 CandidateGrid.glossText
+    // 虚拟键盘候选与展开面板只显示第一条译文（更多的长按气泡里看）；桌面候选窗由 Rust 位图显示两条
     const senses = frame.candidates.map((c: NativeCandidate): string => {
-      const sense = c.senses.length > 0 ? c.senses[0] : undefined;
-      if (sense === undefined) {
+      if (c.senses.length === 0) {
         return '';
       }
-      return sense.pos !== undefined ? `${sense.pos} ${sense.text}` : sense.text;
+      const sense = c.senses[0];
+      // Rust Option<&str> 序列化出来是 null 不是 undefined，这里不能直接判 undefined
+      const raw = sense.pos;
+      const pos: string = raw !== undefined && raw !== null ? raw : '';
+      return pos.length > 0 ? `${pos} ${sense.text}` : sense.text;
     });
     const texts: string[] = [];
     for (const c of frame.candidates) {

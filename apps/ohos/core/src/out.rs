@@ -266,12 +266,20 @@ pub extern "C" fn qj_render_strip(
     scale: c_float,
     dark: c_int,
     visible_width: c_int,
+    hide_preedit: c_int,
+    min_width: c_int,
 ) -> *mut c_char {
     catch(|| {
         let handle = handle_of(handle)?;
         let strip = handle.strip.as_mut()?;
         let meta = strip
-            .paint(usize::try_from(highlighted).ok(), scale, dark != 0)
+            .paint_with(
+                usize::try_from(highlighted).ok(),
+                scale,
+                dark != 0,
+                hide_preedit != 0,
+                (min_width > 0).then_some(min_width as f32),
+            )
             .ok()?;
         // 视口里看得见的候选与译文记成「看到过」（生词本的次数）
         let visible: Vec<_> = meta

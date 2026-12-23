@@ -55,13 +55,17 @@ export struct TopBar {
     if (id === 'voice' && this.mode === ImeState.MODE_VOICE) {
       return this.palBrand;
     }
+    if (id === 'handwrite' && this.mode === ImeState.MODE_HANDWRITE) {
+      return this.palBrand;
+    }
     return this.palGloss;
   }
 
   /** 工具项的复用键：开 / 关状态影响图标色，必须带上 */
   private toolKey(id: string): string {
     const active = (id === 'float' && this.floating)
-      || (id === 'voice' && this.mode === ImeState.MODE_VOICE);
+      || (id === 'voice' && this.mode === ImeState.MODE_VOICE)
+      || (id === 'handwrite' && this.mode === ImeState.MODE_HANDWRITE);
     return `tool_${id}_${active ? 'on' : 'off'}`;
   }
 
@@ -161,7 +165,7 @@ export struct TopBar {
       }
       .width('100%')
       // 高度随候选字号档：candScale 变化触发重建，设置页改完立即生效
-      .height(59 * Math.max(1, this.candScale))
+      .height(42 * Math.max(1, this.candScale))
       .borderRadius(13)
       .backgroundColor(this.palKey)
       .shadow({ radius: 1, offsetX: 0, offsetY: 1.5, color: this.palShadow })

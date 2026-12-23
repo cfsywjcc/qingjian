@@ -21,10 +21,6 @@ const FILTERS: string[] = ['全部', '生词', '近 7 天新见', '认识了'];
 const FILTER_KEYS: string[] = ['all', 'fresh', 'week', 'known'];
 const LEARNING_LANGUAGES: string[][] = [
   ['en', '英语'],
-  ['ja', '日语'],
-  ['es', '西班牙语'],
-  ['vi', '越南语'],
-  ['de', '德语'],
   ['off', '不显示']
 ];
 
@@ -36,6 +32,8 @@ interface VocabWord {
   committed: number;
   used: number;
   last: string;
+  /** 首次见到日期 YYYY-MM-DD，主应用本地筛「近 7 天新见」 */
+  first: string;
   known: boolean;
   fresh: boolean;
   level: string;
@@ -68,10 +66,11 @@ export struct VocabView {
   @State syncing: boolean = false;
   /** 查询已提交但扩展没在运行，等下次唤起输入法后刷新 */
   @State waitingExt: boolean = false;
-  private queryTimer: number = -1;
   private pollTimer: number = -1;
   private pollToken: number = 0;
   private baseAt: number = -1;
+  /** 快照里的全部生词（默认查询结果），搜索 / 筛选 / 等级都在本地基于它筛 */
+  private baseVocab: VocabPage | null = null;
 
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext() as Context;
@@ -88,10 +87,6 @@ export struct VocabView {
   }
 
   aboutToDisappear(): void {
-    if (this.queryTimer !== -1) {
-      clearTimeout(this.queryTimer);
-      this.queryTimer = -1;
-    }
     if (this.pollTimer !== -1) {
       clearTimeout(this.pollTimer);
       this.pollTimer = -1;
@@ -124,10 +119,6 @@ export struct VocabView {
   private requestKey(): string {
     const req = this.request();
     return `${req.language ?? ''}|${req.search ?? ''}|${req.filter ?? 'all'}|${req.level ?? ''}`;
-  }
-
-  private isDefaultQuery(): boolean {
-    return this.search.length === 0 && this.filter === 0 && this.level === 0;
   }
 
   private levelLabels(): string[] {
@@ -182,14 +173,9 @@ export struct VocabView {
         }
       }
     }
-    const key = this.requestKey();
-    if (state.vocabKey === key && state.vocabPage !== undefined) {
-      this.page = state.vocabPage as VocabPage;
-      this.waitingExt = false;
-    } else if (this.isDefaultQuery() && state.vocab !== undefined) {
-      this.page = state.vocab as VocabPage;
-    } else if (this.page === null && state.vocab !== undefined) {
-      this.page = state.vocab as VocabPage;
+    if (state.vocab !== undefined && state.vocab !== null) {
+      this.baseVocab = state.vocab as VocabPage;
+      this.applyLocalFilter();
     }
     this.syncLevels();
   }
@@ -241,37 +227,62 @@ export struct VocabView {
     }, 200);
   }
 
-  /** 搜索 / 筛选变化：主应用写 vocabQuery 命令给扩展，等结果写回快照后读回 */
-  private queryRemote(): void {
+  /** 把日期往前推 days 天，返回本地时区的 YYYY-MM-DD */
+  private dateBefore(days: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    const month = `${d.getMonth() + 1}`.padStart(2, '0');
+    const day = `${d.getDate()}`.padStart(2, '0');
+    return `${d.getFullYear()}-${month}-${day}`;
+  }
+
+  /** 主应用里搜索 / 筛选 / 等级全部用快照里现成的生词本地筛，不提交同步申请；
+   *  只在打开页面时通过 requestRefresh 提交一次刷新。扩展进程里直接走内核查询。 */
+  private applyLocalFilter(): void {
     if (ImeEngine.extension) {
       this.reload();
       return;
     }
-    if (this.queryTimer !== -1) {
-      clearTimeout(this.queryTimer);
+    const base = this.baseVocab;
+    if (base === null) {
+      return;
     }
-    this.queryTimer = setTimeout((): void => {
-      this.queryTimer = -1;
-      const req = this.request();
-      const cmd: TransferCommandJson = {
-        id: Date.now(),
-        op: 'vocabQuery',
-        language: req.language,
-        search: req.search,
-        filter: req.filter,
-        level: req.level
-      };
-      const state = ImeTransfer.readState();
-      this.baseAt = state === null ? 0 : state.at;
-      if (!ImeTransfer.sendCommand(cmd)) {
-        this.waitingExt = true;
-        return;
+    const levels = base.levels ?? [];
+    const levelName = this.level > 0 && this.level - 1 < levels.length ? levels[this.level - 1] : '';
+    const query = this.search.trim().toLowerCase();
+    const fkey = FILTER_KEYS[this.filter];
+    const weekFrom = this.dateBefore(6);
+    const words = (base.words ?? []).filter((w: VocabWord): boolean => {
+      if (levelName.length > 0 && w.level !== levelName) {
+        return false;
       }
-      this.syncing = true;
-      this.waitingExt = false;
-      this.pollToken++;
-      this.pollState(0, this.pollToken, this.requestKey());
-    }, 150);
+      if (fkey === 'fresh' && !w.fresh) {
+        return false;
+      }
+      if (fkey === 'known' && !w.known) {
+        return false;
+      }
+      if (fkey === 'week' && (w.first === undefined || w.first.length === 0 || w.first < weekFrom)) {
+        return false;
+      }
+      if (query.length > 0
+        && !w.word.toLowerCase().includes(query)
+        && !w.source.toLowerCase().includes(query)
+        && !w.example.toLowerCase().includes(query)) {
+        return false;
+      }
+      return true;
+    });
+    this.page = {
+      seen: base.seen,
+      familiar: base.familiar,
+      new_this_week: base.new_this_week,
+      levels: levels,
+      matched: words.length,
+      words: words
+    };
+    this.syncing = false;
+    this.waitingExt = false;
   }
 
   /** 标认识 / 取消 / 删除（VocabularyChange：known / remove），改完重拉 */
@@ -346,13 +357,13 @@ export struct VocabView {
     this.filter = 0;
     this.level = 0;
     this.page = null;
+    this.baseVocab = null;
     ImePrefs.setLearningLanguage(code);
     if (ImeEngine.extension) {
       this.reload();
     } else {
       // 学习语言改了：先写设置快照，再让扩展重算统计与生词本
       ImeTransfer.publishSettings();
-      this.queryRemote();
       this.requestRefresh();
     }
   }
@@ -533,7 +544,7 @@ export struct VocabView {
               .layoutWeight(1)
               .onChange((value: string): void => {
                 this.search = value;
-                this.queryRemote();
+                this.applyLocalFilter();
               })
           }
           .width('100%')
@@ -544,7 +555,7 @@ export struct VocabView {
               selected: this.filter,
               onPick: (index: number): void => {
                 this.filter = index;
-                this.queryRemote();
+                this.applyLocalFilter();
               }
             })
 
@@ -557,7 +568,7 @@ export struct VocabView {
                       selected: this.level === index,
                       onPick: (): void => {
                         this.level = index;
-                        this.queryRemote();
+                        this.applyLocalFilter();
                       }
                     })
                   }, (label: string, index: number) => `lv_${index}_${label}`)

@@ -470,6 +470,10 @@ export class ImeTransfer {
             // 暂存文件删不掉下次覆盖
           }
           if (res.ok) {
+            // lm / glossary 只在组装引擎时读，装好或删掉都要重建会话，否则本次进程里不生效
+            if (kind === 'lm' || kind === 'glossary' || kind === 'glossary-zh') {
+              ImeEngine.reload();
+            }
             if (kind === 'asr') {
               const dir = `${ImeEngine.dataDir}/models/asr/${tier}`;
               ImePrefs.setVoiceLocalTier(tier);
@@ -499,6 +503,12 @@ export class ImeTransfer {
         data_dir: ImeEngine.dataDir,
         tier: tier
       });
+      if (res.ok && (kind === 'lm' || kind === 'glossary' || kind === 'glossary-zh')) {
+        ImeEngine.reload();
+        if (ImeTransfer.onAssetsChanged !== undefined) {
+          ImeTransfer.onAssetsChanged();
+        }
+      }
       if (res.ok && kind === 'asr') {
         if (ImePrefs.voiceLocalTier() === tier) {
           ImePrefs.setVoiceLocalReady(false);

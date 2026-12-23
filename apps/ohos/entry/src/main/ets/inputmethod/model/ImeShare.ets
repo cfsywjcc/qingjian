@@ -9,8 +9,9 @@
 import { Context } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 
-/** 与 module.json5 的 dataGroupIds、签名 profile 的 data-group-ids 一致 */
-const DATA_GROUP_ID = 'qingjian';
+/** 与 module.json5 的 dataGroupIds 一致；AGC 签名用申请到的值，开源鸿蒙自定义签名用 qingjian。
+ *  运行时按顺序探测，谁被当前签名 profile 授权就用谁；都不可用时退回本沙箱。 */
+const DATA_GROUP_IDS: string[] = ['group.1516753898738609178', 'qingjian'];
 
 export class ImeShare {
   private static dir: string = '';
@@ -32,14 +33,18 @@ export class ImeShare {
     ImeShare.workRoot = context.filesDir;
     ImeShare.dir = '';
     ImeShare.probed = true;
-    try {
-      const dir = await context.getGroupDir(DATA_GROUP_ID);
-      if (dir !== undefined && dir !== null && dir.length > 0 && ImeShare.probe(dir)) {
-        ImeShare.dir = dir;
+    for (const groupId of DATA_GROUP_IDS) {
+      try {
+        const dir = await context.getGroupDir(groupId);
+        if (dir !== undefined && dir !== null && dir.length > 0 && ImeShare.probe(dir)) {
+          ImeShare.dir = dir;
+          return;
+        }
+      } catch (err) {
+        // 当前签名 profile 没授权这个 data-group-id，继续试下一个
       }
-    } catch (err) {
-      ImeShare.dir = '';
     }
+    ImeShare.dir = '';
   }
 
   /** 共享目录探测是否已经结束 */

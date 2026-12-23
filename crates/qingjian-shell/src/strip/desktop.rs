@@ -1,7 +1,7 @@
 //! 桌面候选窗浮层（ohos M7.2）：同一份候选按页切片，交渲染器画成竖排 / 横排候选窗位图。
 //! 切片与页码在这里算，位图与命中区由 [`super::StripPainter::paint_desktop`] 出。
 
-use qingjian_render::{Frame as RenderFrame, WordBox};
+use qingjian_render::{Frame as RenderFrame, Row, WordBox};
 
 use super::StripHit;
 use serde::Serialize;
@@ -92,7 +92,7 @@ pub fn desktop_frame(
     let total = total_pages(content.rows.len());
     let page = page.min(total - 1);
     let start = page * DESKTOP_PAGE;
-    let rows: Vec<_> = content.rows[start..]
+    let mut rows: Vec<Row> = content.rows[start..]
         .iter()
         .take(DESKTOP_PAGE)
         .enumerate()
@@ -102,6 +102,12 @@ pub fn desktop_frame(
             row
         })
         .collect();
+    // 最后一页不足一页时补空行占位：位图高度始终按一页算，壳把窗口贴到位图尺寸时不会缩成一截畸形
+    while rows.len() < DESKTOP_PAGE {
+        let mut blank = Row::plain(rows.len(), "");
+        blank.index.clear();
+        rows.push(blank);
+    }
     RenderFrame {
         preedit: content.preedit.clone(),
         rows,
@@ -166,7 +172,11 @@ mod tests {
     fn page_out_of_range_clamps_to_the_last() {
         let content = frame_with(11);
         let frame = desktop_frame(&content, 5, None);
-        assert_eq!(frame.rows.len(), 2);
+        // 末页补空行占位，位图高度始终按一页算（不然窗口会缩成一截畸形）
+        assert_eq!(frame.rows.len(), DESKTOP_PAGE);
+        assert_eq!(frame.rows[0].text, "候选");
+        assert_eq!(frame.rows[1].text, "候选");
+        assert!(frame.rows[2..].iter().all(|row| row.text.is_empty() && row.index.is_empty()));
         assert!(frame.previous_page);
         assert!(!frame.next_page);
         assert_eq!(frame.footer.as_deref(), Some("2/2"));
@@ -176,9 +186,10 @@ mod tests {
     fn rows_are_renumbered_from_one_per_page() {
         let content = frame_with(DESKTOP_PAGE + 3);
         let second = desktop_frame(&content, 1, None);
-        assert_eq!(second.rows.len(), 3);
+        assert_eq!(second.rows.len(), DESKTOP_PAGE);
         assert_eq!(second.rows[0].index, "1");
         assert_eq!(second.rows[2].index, "3");
+        assert!(second.rows[3..].iter().all(|row| row.index.is_empty()));
     }
 
     #[test]

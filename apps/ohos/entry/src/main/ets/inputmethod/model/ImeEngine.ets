@@ -48,6 +48,18 @@ export class ImeEngine {
     }
   }
 
+  /**
+   * 重建会话：语言模型 / 释义表这类只在 assemble 时装配的数据装好或删掉后要重建才生效。
+   * 学习数据会由 destroy 落盘，选项 / 外观随后由 ImeSession.syncEngine 再交一遍。
+   */
+  public static reload(): void {
+    if (!ImeEngine.extension || ImeEngine.handle === 0) {
+      return;
+    }
+    Native.destroy(ImeEngine.handle);
+    ImeEngine.handle = Native.create(ImeEngine.dataDir, ImeEngine.userDir);
+  }
+
   /** 恢复文件后按原目录重新建会话（选项 / 外观由 ImeSession.syncEngine 再交一遍） */
   public static resume(): void {
     if (!ImeEngine.extension || ImeEngine.handle !== 0) {

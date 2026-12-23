@@ -7,8 +7,9 @@ import { display, window } from '@kit.ArkUI';
 import { InputMethodSubtype, inputMethodEngine, InputMethodExtensionContext } from '@kit.IMEKit';
 import { KeyEvent } from '@kit.InputKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { ImeState, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, OHOS_BAR_VP, EDITOR_AREA_VP } from './ImeState';
+import { ImeState, FLOAT_BAR_VP, FLOAT_BOTTOM_BAR_VP, OHOS_BAR_VP, EDITOR_AREA_VP, PREEDIT_BAND_VP } from './ImeState';
 import { ImePrefs } from './ImePrefs';
+import { ImeSubtype } from './ImeSubtype';
 import { Palette } from './Palette';
 import { PhysicalKeys } from './PhysicalKeys';
 import { PhysicalDevice } from './PhysicalDevice';
@@ -43,6 +44,8 @@ const FLOAT_MAX_W_VP: number = 560;
 const FLOAT_MIN_W_VP: number = 300;
 const FLOAT_MARGIN_VP: number = 8;
 const FLOAT_BOTTOM_VP: number = 64;
+/** 悬浮键盘底部离屏幕底边不超过这个高度（vp）就算进了停靠区：显示提示，松手吸附回固定键盘 */
+const FLOAT_DOCK_ZONE_VP: number = 32;
 
 export class PanelController {
   private static mContext: InputMethodExtensionContext | undefined = undefined;
@@ -69,6 +72,8 @@ export class PanelController {
   /** 屏幕高度（px）：面板请求高度按它封顶，横屏屏高小，过高会被系统压缩导致布局溢出 */
   public static dHeightPx: number = 1920;
   public static densityDPI: number = 480;
+  /** 悬浮拼音胶囊实际宽度（px，面板窗口坐标）：只把这一截加进系统输入热区，透明带其余部分不挡应用 */
+  private static preeditTouchPx: number = 0;
   /** 默认屏 id：display 的 change 事件外接屏也会发，只响应默认屏 */
   private static defaultDisplayId: number = -1;
   /** display 变化回调（SDK 签名 Callback<number>：参数是变化的 displayId，这里不用） */
@@ -113,6 +118,11 @@ export class PanelController {
   private static floatY: number = 0;
   /** 悬浮窗口是否已经落过点：显示回调里按它补一次 moveTo（系统可能把窗口挪回默认位置） */
   private static floatPlaced: boolean = false;
+  /** 悬浮键盘当前是否落在屏幕底部停靠区 */
+  private static floatDock: boolean = false;
+
+  /** 键盘下方系统保留区域高度（vp） */
+  private static systemBottomVp: number = 0;
 
   /** inputStop 时由 ImeSession 注册的复位回调，避免 model 层相互 import */
   public static resetHook: (() => void) | undefined = undefined;
@@ -216,6 +226,8 @@ export class PanelController {
       PanelController.syncStatusBar();
       return;
     }
+    // 横竖屏切换后系统保留区高度可能变：重新查询并更新
+    void PanelController.refreshSystemBottom(true);
     // 屏幕真的变了（横竖屏/折叠）：清掉旧方向的测量标记，允许用「按新屏幕实际尺寸算出的」
     // 请求值兜底排版；新方向的 onAreaChange / sizeChange 回来后再覆盖为 UI 实测值。
     // 不清的话，某些不回调 onAreaChange 的机型 PANEL_W/H 会永远停在旧方向尺寸。
@@ -226,7 +238,7 @@ export class PanelController {
       PanelController.seedPanelSize();
       return;
     }
-    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx()).then((): void => {
+    PanelController.fitPanel(panel).then((): void => {
       PanelController.seedPanelSize();
       if (PanelController.floating) {
         const pos = PanelController.floatPlaced
@@ -287,19 +299,25 @@ export class PanelController {
    *  硬约束：固定键盘高度不得超过当前屏幕高度的 70%，超出部分不生效（截断）。
    *  悬浮窗整窗可拖动、不贴底，不受贴底上限约束。 */
   public static panelHeightPx(): number {
+    return PanelController.panelHeightFor(PanelController.dHeightPx);
+  }
+
+  /** 指定屏幕高度（px）下的面板高度；横竖屏 adjustPanelRect 要同时给出两个方向的高度 */
+  private static panelHeightFor(dispHeightPx: number): number {
     const scale = AppStorage.get<number>(ImeState.KB_SCALE) ?? 1;
     const fit = AppStorage.get<boolean>(ImeState.FULL_FIT) ?? false;
     const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
-    const screenVp = PanelController.dHeightPx / density;
+    const screenVp = dispHeightPx / density;
     // 键盘内容按屏高比例算，但不低于可用下限——横屏屏高小，纯按比例会把键盘压扁没法用
     const contentVp = Math.max(screenVp * KEYBOARD_BASE_RATE * KEYBOARD_HEIGHT_BASE * scale,
       KEYBOARD_MIN_CONTENT_VP);
     // 附加条固定高度叠加（不缩放，否则底栏/把手会被放大）
     // 底部导航条区域由「开源鸿蒙适配」开关管：开着时自画底栏（OHOS_BAR_VP）就占这条区域，
     // 关着时不留任何空白，键盘直接铺到底（系统手势条叠在底部是系统行为）。
+    const sysBottom = PanelController.floating ? 0 : PanelController.systemBottomVp;
     const barsVp = (fit ? OHOS_BAR_VP : 0) + PanelController.extraHeightVp()
       + PanelController.floatBarVp() + PanelController.floatBottomBarVp()
-      + PanelController.editorAreaVp();
+      + PanelController.editorAreaVp() + sysBottom + PREEDIT_BAND_VP;
     const wantVp = contentVp + barsVp;
     // 贴底固定键盘：70% 屏高封顶；悬浮窗不夹屏高
     const maxVp = screenVp * KEYBOARD_MAX_RATE;
@@ -319,10 +337,120 @@ export class PanelController {
     if (panel === undefined) {
       return;
     }
-    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+    PanelController.fitPanel(panel)
       .catch((): void => {
         // resize 未被接受：等下一次 inputStart 或屏幕事件再试，不写 UI 尺寸
       });
+  }
+
+  /** 固定软键盘的面板几何：API 15+ 用 adjustPanelRect 把窗口底边贴到屏幕最底，
+   *  盖住系统底栏/手势条那截保留区，Index 底部用键盘背景色铺满；失败再退回 resize。 */
+  private static adjustFixedPanel(panel: inputMethodEngine.Panel): boolean {
+    if (PanelController.floating || PanelController.desktopMode || deviceInfo.sdkApiVersion < 15) {
+      return false;
+    }
+    try {
+      const screen = display.getDefaultDisplaySync();
+      const short = Math.min(screen.width, screen.height);
+      const long = Math.max(screen.width, screen.height);
+      const uprightHeight = PanelController.panelHeightFor(long);
+      const turnedHeight = PanelController.panelHeightFor(short);
+      const upright: window.Rect = {
+        left: 0,
+        top: Math.max(0, long - uprightHeight),
+        width: short,
+        height: uprightHeight
+      };
+      const turned: window.Rect = {
+        left: 0,
+        top: Math.max(0, short - turnedHeight),
+        width: long,
+        height: turnedHeight
+      };
+      // 面板窗口顶部多出的 PREEDIT_BAND_VP 是盖在应用上的透明悬浮拼音带（同优墨 over-app 编码条）：
+      // 避让线和输入热区都从带底（键盘真正开始处）算起，应用输入框只避开键盘本体，
+      // 不会被这 24vp 顶上去——悬浮拼音不占键盘高度，只浮在候选条上方。
+      const band = PanelController.vp2px(PREEDIT_BAND_VP);
+      // inputRegion 坐标相对面板窗口左上角（不是屏幕坐标）：必须从带底开始，
+      // 否则整块面板落在区域外或把透明带也算进键盘，点一下按键系统就当作点了外部输入框/顶起应用
+      const uprightInput: window.Rect = { left: 0, top: band, width: short, height: uprightHeight - band };
+      const turnedInput: window.Rect = { left: 0, top: band, width: long, height: turnedHeight - band };
+      panel.adjustPanelRect(inputMethodEngine.PanelFlag.FLG_FIXED, {
+        portraitRect: upright,
+        portraitAvoidY: band,
+        portraitInputRegion: [uprightInput],
+        landscapeRect: turned,
+        landscapeAvoidY: band,
+        landscapeInputRegion: [turnedInput]
+      } as inputMethodEngine.EnhancedPanelRect);
+      // 系统输入热区 = 键盘本体 + 当前拼音胶囊实际宽度那一截（同优墨把编码条矩形加进 updateRegion）；
+      // 透明带其余宽度不加，点空白处仍然落到后面的应用。胶囊宽度由 UI onAreaChange 实时回报。
+      PanelController.applyFixedRegion(panel);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 固定键盘的输入热区：键盘本体从悬浮带底开始，只有真正显示拼音的胶囊宽度算面板触摸区 */
+  private static applyFixedRegion(panel: inputMethodEngine.Panel): void {
+    try {
+      const dis = display.getDefaultDisplaySync();
+      const short = Math.min(dis.width, dis.height);
+      const long = Math.max(dis.width, dis.height);
+      const turned = dis.width > dis.height;
+      const width = turned ? long : short;
+      const height = turned ? PanelController.panelHeightFor(short)
+        : PanelController.panelHeightFor(long);
+      const band = PanelController.vp2px(PREEDIT_BAND_VP);
+      const body: window.Rect = {
+        left: 0,
+        top: band,
+        width,
+        height: Math.max(0, height - band)
+      };
+      const rects: window.Rect[] = [body];
+      if (PanelController.preeditTouchPx > 0) {
+        rects.push({
+          left: 0,
+          top: 0,
+          width: Math.min(width, PanelController.preeditTouchPx),
+          height: band
+        });
+      }
+      panel.updateRegion(rects);
+    } catch (error) {
+      // 老版本不接受 updateRegion：输入热区保持 adjustPanelRect 给的键盘本体
+    }
+  }
+
+  /** UI 回报悬浮拼音胶囊实际宽度（vp）：只把这截算进面板触摸区；0 表示没有拼音、整条透明带放行 */
+  public static setPreeditTouchWidth(widthVp: number): void {
+    const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+    const widthPx = widthVp > 0 ? Math.ceil(widthVp * density) : 0;
+    if (widthPx === PanelController.preeditTouchPx) {
+      return;
+    }
+    PanelController.preeditTouchPx = widthPx;
+    if (PanelController.panel === undefined || PanelController.floating
+      || PanelController.desktopMode || deviceInfo.sdkApiVersion < 15) {
+      return;
+    }
+    PanelController.applyFixedRegion(PanelController.panel);
+  }
+
+  public static clearPreeditTouch(): void {
+    PanelController.setPreeditTouchWidth(0);
+  }
+
+  /** 按当前形态设置面板尺寸：固定键盘走 adjustPanelRect（贴屏幕底、含系统保留区），其余走 resize */
+  private static fitPanel(panel: inputMethodEngine.Panel): Promise<void> {
+    if (!PanelController.floating && !PanelController.desktopMode) {
+      if (PanelController.adjustFixedPanel(panel)) {
+        return Promise.resolve();
+      }
+    }
+    return panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx());
   }
 
   public static onCreate(context: InputMethodExtensionContext): void {
@@ -427,6 +555,8 @@ export class PanelController {
       .createPanel(PanelController.mContext, panelInfo)
       .then(async (inputPanel: inputMethodEngine.Panel): Promise<void> => {
         PanelController.panel = inputPanel;
+        // 先问清系统保留区高度再定面板尺寸：底部用键盘背景色铺满，系统手势条不割出一条别的颜色
+        await PanelController.refreshSystemBottom(false);
         // 面板真实尺寸（系统可能压缩请求值）：横竖屏切换后也靠它兜住 PANEL_W/PANEL_H。
         // 只软键盘面板有这个事件；桌面候选窗由位图尺寸驱动，不走这里。
         PanelController.panelSizeCallback = (size: window.Size): void => {
@@ -451,15 +581,14 @@ export class PanelController {
             await inputPanel.resize(PanelController.vp2px(DESKTOP_DEFAULT_W_VP),
               PanelController.vp2px(DESKTOP_DEFAULT_H_VP));
           } else {
-            await inputPanel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx());
+            await PanelController.fitPanel(inputPanel);
           }
         } catch (error) {
           // 悬浮尺寸没被接受：退回固定键盘尺寸，别让建窗失败导致面板空白
           if (!desktopPC && PanelController.floating) {
             PanelController.dropFloating();
-            await inputPanel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
-              .catch((): void => {
-              });
+            await PanelController.fitPanel(inputPanel).catch((): void => {
+            });
           }
         }
         if (!desktopPC && PanelController.floating) {
@@ -586,6 +715,7 @@ export class PanelController {
       textInputClient: inputMethodEngine.InputClient): void => {
       PanelController.textInputClient = textInputClient;
       PanelController.kbController = kbController;
+      void PanelController.refreshSystemBottom(true);
       // 兜底：display 的 change 事件若错过这次旋转，进新输入框时按当前屏幕尺寸重排一遍
       PanelController.onDisplayChange();
       PanelController.fullMode = PanelController.queryFullAccess();
@@ -691,8 +821,9 @@ export class PanelController {
       PanelController.hideStatusBar();
     });
     ability.on('setSubtype', (subtype: InputMethodSubtype): void => {
-      // 子类型切换（含本应用自己 switchCurrentInputMethodSubtype 触发的）同步到状态
-      AppStorage.setOrCreate(ImeState.CHINESE, subtype.id !== 'english');
+      // 系统侧换了输入方式（设置里的输入方式列表 / 语言键 / 本应用回报后的回声）：
+      // 交给 ImeSubtype 落成方案，回声在那里吃掉，不在这里重放；带上 name 过滤他家输入法的回调
+      ImeSubtype.onSystemSubtype(subtype.id, subtype.name);
     });
     // 物理键盘（M7.1）：keyEvent 返回 true 消费 / false 冒泡给应用；
     // 没有输入会话时全放行。设置页关掉「监听物理键盘」时一律放行（按键归应用 / 系统）。
@@ -1104,7 +1235,7 @@ export class PanelController {
         PanelController.revertSoftKeyboard();
       });
     };
-    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+    PanelController.fitPanel(panel)
       .then(reveal)
       .catch(reveal);
     // show 回调万一不来，兜底清掉过渡标记：不然之后真正收键盘的事件全被吞掉
@@ -1140,6 +1271,7 @@ export class PanelController {
       return;
     }
     PanelController.floating = on;
+    PanelController.setFloatDock(false);
     AppStorage.setOrCreate(ImeState.KB_FLOAT, on);
     ImePrefs.setKeyboardFloat(on);
     // 先把宽度/高度写回状态，页面按新尺寸排版；窗口尺寸随后跟上
@@ -1152,11 +1284,19 @@ export class PanelController {
         PanelController.dropFloating();
       }
     }
-    panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx()).then((): void => {
+    const fitting = on
+      ? panel.resize(PanelController.panelWidthPx(), PanelController.panelHeightPx())
+      : PanelController.fitPanel(panel);
+    fitting.then((): void => {
       PanelController.seedPanelSize();
       if (on && PanelController.floating) {
         const pos = PanelController.floatDefaultPos();
         PanelController.moveFloatTo(pos[0], pos[1]);
+      } else if (!on && !PanelController.floating) {
+        // 停靠 / 关悬浮：明确把固定键盘贴回屏幕底部
+        const y = Math.max(0, PanelController.dHeightPx - PanelController.panelHeightPx());
+        panel.moveTo(0, y).catch((): void => {
+        });
       }
     }).catch((): void => {
       if (on) {
@@ -1169,6 +1309,7 @@ export class PanelController {
   /** 退回固定键盘（不改窗口，调用方自己 resize）：设备不接受悬浮时用 */
   private static dropFloating(): void {
     PanelController.floating = false;
+    PanelController.setFloatDock(false);
     AppStorage.setOrCreate(ImeState.KB_FLOAT, false);
     ImePrefs.setKeyboardFloat(false);
   }
@@ -1216,14 +1357,82 @@ export class PanelController {
     PanelController.floatPlaced = true;
     PanelController.panel?.moveTo(pos[0], pos[1]).catch((): void => {
     });
+    PanelController.refreshFloatDock();
   }
 
-  /** 松手：把当前落点落盘，下次进悬浮键盘回到这里 */
+  /** 松手：在停靠区就吸附回固定键盘，否则把当前落点落盘（下次进悬浮键盘回到这里） */
   public static commitFloatPos(): void {
     if (!PanelController.floating) {
       return;
     }
+    if (PanelController.floatDock) {
+      PanelController.setFloatDock(false);
+      PanelController.setFloating(false);
+      return;
+    }
     ImePrefs.setFloatPos(PanelController.floatX, PanelController.floatY);
+  }
+
+  private static setFloatDock(inZone: boolean): void {
+    if (PanelController.floatDock === inZone) {
+      return;
+    }
+    PanelController.floatDock = inZone;
+    AppStorage.setOrCreate(ImeState.FLOAT_DOCK, inZone);
+  }
+
+  /** 悬浮窗此刻是否落在底部停靠区（窗口下沿离屏幕底边不超过 FLOAT_DOCK_ZONE_VP） */
+  private static refreshFloatDock(): void {
+    if (!PanelController.floating) {
+      PanelController.setFloatDock(false);
+      return;
+    }
+    let dispH = 0;
+    try {
+      dispH = display.getDefaultDisplaySync().height;
+    } catch (error) {
+      // 取不到屏幕高度就不显示停靠提示
+    }
+    if (dispH <= 0) {
+      PanelController.setFloatDock(false);
+      return;
+    }
+    const bottom = PanelController.floatY + PanelController.panelHeightPx();
+    PanelController.setFloatDock(dispH - bottom <= PanelController.vp2px(FLOAT_DOCK_ZONE_VP));
+  }
+
+  /** 查询键盘下方系统保留区域高度并写入状态；resize 为真时高度变了立即重设面板 */
+  public static async refreshSystemBottom(resize: boolean): Promise<void> {
+    const fit = AppStorage.get<boolean>(ImeState.FULL_FIT) ?? false;
+    let bottomVp = 0;
+    if (!fit) {
+      if (deviceInfo.sdkApiVersion < 21) {
+        // 老 API 取不到 insets：按系统底栏约 45vp 估算
+        bottomVp = 45;
+      } else {
+        const panel = PanelController.panel;
+        if (panel === undefined) {
+          bottomVp = 45;
+        } else {
+          try {
+            const displayId = PanelController.defaultDisplayId >= 0
+              ? PanelController.defaultDisplayId : display.getDefaultDisplaySync().id;
+            const insets = await panel.getSystemPanelCurrentInsets(displayId);
+            const density = PanelController.densityDPI > 0 ? PanelController.densityDPI / 160 : 3;
+            bottomVp = insets.bottom / density;
+          } catch (error) {
+            bottomVp = 45;
+          }
+        }
+      }
+    }
+    const value = Math.max(0, Math.round(bottomVp * 100) / 100);
+    const changed = Math.abs(value - PanelController.systemBottomVp) >= 0.5;
+    PanelController.systemBottomVp = value;
+    AppStorage.setOrCreate(ImeState.SYS_BOTTOM_VP, value);
+    if (changed && resize && !PanelController.desktopMode && !PanelController.floating) {
+      PanelController.applyKeyboardScale();
+    }
   }
 
   /** 悬浮窗口当前落点（px），拖动基准从这里读 */

@@ -11,6 +11,7 @@
  */
 import { ImeSession } from '../model/ImeSession';
 import { ImeState } from '../model/ImeState';
+import { KeyFeedback } from '../model/KeyFeedback';
 import { KeyRepeat } from '../model/KeyRepeat';
 import { Glyph } from './Glyph';
 
@@ -170,6 +171,7 @@ export struct HandwritePanel {
       return;
     }
     if (event.type === TouchType.Down) {
+      KeyFeedback.tap(false);
       const s = new Stroke();
       s.xs.push(t.x);
       s.ys.push(t.y);
@@ -191,7 +193,7 @@ export struct HandwritePanel {
   /** 功能行的一个键（键面与键盘同一套：白底圆角）；repeat 非空表示长按连发 */
   @Builder
   fnKey(label: string, width: number, icon: Resource | undefined, onTap: () => void,
-    repeat: KeyRepeat | undefined) {
+    repeat: KeyRepeat | undefined, isDelete: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       if (icon !== undefined) {
         Glyph({ icon: icon, iconSize: 18, tint: this.palText })
@@ -211,6 +213,7 @@ export struct HandwritePanel {
     .onClick((): void => {
       // 连发键由 onTouch 处理，这里跳过，避免抬手补发与 onClick 重复删两次
       if (repeat === undefined) {
+        KeyFeedback.tap(isDelete);
         onTap();
       }
     })
@@ -219,6 +222,7 @@ export struct HandwritePanel {
         return;
       }
       if (event.type === TouchType.Down) {
+        KeyFeedback.tap(isDelete);
         this.strokeHoldGuard = this.strokes.length > 0;
         ImeSession.beginDeleteHold();
         repeat.start((): void => {
@@ -272,14 +276,14 @@ export struct HandwritePanel {
         this.fnKey('', 52, $r('sys.symbol.delete_left'), (): void => {
           // 连发中（fired）把 repeat 传给引擎；普通点按为 false
           this.backspaceOrStroke(this.delRepeat.fired);
-        }, this.delRepeat)
+        }, this.delRepeat, true)
         this.fnKey('重输', 52, undefined, (): void => {
           this.resetStrokes();
-        }, undefined)
+        }, undefined, false)
         this.fnKey('空格', 52, undefined, (): void => {
           // 空格顶首选（等价点候选第一条）；没有候选原样上屏空格
           ImeSession.space();
-        }, undefined)
+        }, undefined, false)
       }
       .width(52)
       .height('100%')

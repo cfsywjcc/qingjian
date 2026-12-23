@@ -1,6 +1,6 @@
 //! 键盘设置里影响候选的几项：模糊音、中文标点全半角、成对符号、打拼音时给不给英文词、学习语言、繁体字形、学习开关、附加词库、分次选词留在组句里、拼写纠错、上屏后联想、候选后面配几个 emoji / 颜文字 / 符号。Kotlin 按设置整份交过来。
 
-use qingjian_core::{FuzzyRules, Language, TraditionalVariant};
+use qingjian_core::{FuzzyRules, Language, ModeKeys, TraditionalVariant};
 use serde::Deserialize;
 
 /// 名字与 PC 配置文件一致（`[fuzzy]` 的字段、`[general]` 的同名项）。
@@ -80,6 +80,16 @@ pub struct InputOptions {
     /// 一次最多配几个符号（约等于 ≈、alpha α），同 PC 的 `[general] symbols`。
     #[serde(default = "default_symbols")]
     pub symbols: u8,
+
+    /// 表达式模式前缀键（PC 的 `[shortcut] expression`，v / u / i）。
+    #[serde(default = "default_expression")]
+    pub expression: String,
+    /// 问字模式前缀键（PC 的 `[shortcut] question`，v / u / i）。
+    #[serde(default = "default_question")]
+    pub question: String,
+    /// 没在组句时敲 `?` 也进问字模式（PC 的 `[shortcut] question_mark`）。
+    #[serde(default)]
+    pub question_mark: bool,
 }
 
 /// 没选过时的学习语言，同 PC。
@@ -131,6 +141,14 @@ fn default_domains() -> Vec<String> {
     DEFAULT_DOMAINS.map(str::to_owned).to_vec()
 }
 
+fn default_expression() -> String {
+    ModeKeys::default().expression.to_string()
+}
+
+fn default_question() -> String {
+    ModeKeys::default().question.to_string()
+}
+
 impl InputOptions {
     pub fn fuzzy_rules(&self) -> FuzzyRules {
         let mut rules = FuzzyRules::default();
@@ -152,6 +170,17 @@ impl InputOptions {
             TraditionalVariant::Off => TraditionalVariant::Taiwan,
             variant => variant,
         }
+    }
+
+    /// 前缀模式键：非法组合（相同 / 不在 v、u、i 里）由 Core 整个退回缺省。
+    pub fn mode_keys(&self) -> ModeKeys {
+        let default = ModeKeys::default();
+        ModeKeys {
+            expression: self.expression.chars().next().unwrap_or(default.expression),
+            question: self.question.chars().next().unwrap_or(default.question),
+            question_mark: self.question_mark,
+        }
+        .sanitized()
     }
 }
 

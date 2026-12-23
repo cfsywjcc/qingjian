@@ -21,7 +21,7 @@ export struct NoticeBar {
   }
 
   private hint(): string {
-    return '本地语音模型在青简设置 → 打字 → 语音识别里下载';
+    return '本地语音模型在青简RQ设置 → 打字 → 语音识别里下载';
   }
 
   build() {
@@ -70,7 +70,7 @@ export struct NoticeBar {
         }
         .backgroundColor(Color.Transparent)
         .width(38)
-        .height(46)
+        .height(38)
         .padding(0)
         .borderRadius(10)
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
@@ -80,7 +80,7 @@ export struct NoticeBar {
       }
       .width('100%')
       // 与工具栏 / 候选条同高（62 × max(1, 字号档)）：keyboardAreaVp 按这个扣，底行不会挤出面板
-      .height(59 * Math.max(1, this.candScale))
+      .height(42 * Math.max(1, this.candScale))
       .borderRadius(13)
       .backgroundColor(this.palKey)
       .shadow({ radius: 1, offsetX: 0, offsetY: 1.5, color: this.palShadow })

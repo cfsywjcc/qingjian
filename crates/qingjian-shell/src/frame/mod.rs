@@ -47,8 +47,9 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// 一帧最多带的候选数：候选条一屏放不下这么多，展开面板做了再按需取后面的。
-    pub const MAX_CANDIDATES: usize = 60;
+    /// 一帧最多带的候选数：与内核 `MAX_CANDIDATES` 一致，展开面板能翻到全部；
+    /// 候选条位图另只画前 60 条（`STRIP_MAX_CANDIDATES`，整条位图不能无上限宽）。
+    pub const MAX_CANDIDATES: usize = 500;
 
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|error| {

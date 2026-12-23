@@ -551,7 +551,7 @@ export class ImeBackup {
 
   private static async verifyManifest(root: string, manifest: TransferManifestJson): Promise<string> {
     if (manifest.format !== 'qingjian-backup') {
-      return '不是青简的备份包';
+      return '不是青简RQ的备份包';
     }
     if (manifest.version > 1) {
       return `备份包版本过新（${manifest.version}）`;
