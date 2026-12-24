@@ -9,13 +9,14 @@ README.md 只介绍项目（各语言译本在 [i18n/](i18n/)），所有技术�
 | [notes/](notes/) | 工程记录：性能优化史、事故复盘、踩坑，按时间顺序写，以后复习与面试用 |
 | [user/](user/) | 用户文档：官网「文档」页的内容源，按目录结构渲染；中文原文在这里，各语言译本在 [user/i18n/](user/i18n/)；维护约定见 [user/README.md](user/README.md) |
 | [i18n/](i18n/) | 根目录 README.md 的各语言译本（繁體中文、English、日本語、Español、Tiếng Việt、Deutsch）；改 README 时一起改 |
-| [wiki/](wiki/README.md) | Code Wiki：仓库结构化导览（架构、模块职责、关键类型与函数、依赖关系、构建运行、鸿蒙端专题） |
+| [wiki/](wiki/README.md) | Code Wiki：仓库结构化导览（架构、模块职责、关键类型与函数、依赖关系、构建运行、鸿蒙端专题、数据与配置） |
 
 | 文件 | 内容 |
 |---|---|
 | [contributing.md](contributing.md) | 开发约定：架构约束短版、代码组织、版本号、提交信息、文档同步、提交前检查、发版与外部 PR 流程（CLAUDE.md 直接载入它） |
 | [design/architecture.md](design/architecture.md) | Core 与平台层的划分、crate 结构、必须遵守的架构约束、`.qj` 数据容器 |
 | [design/candidate-ui.md](design/candidate-ui.md) | 候选窗口、按键约定与翻译 annotation 的设计 |
+| [design/poster-plan.md](design/poster-plan.md) | 青简RQ 海报宣传规划与排版设计（PC/平板/手机共 24 张）与配套排版稿 [poster-mockups.html](design/poster-mockups.html) |
 | [design/landscape.md](design/landscape.md) | 同类项目（水杉、Rime）、可用数据源及其许可 |
 | [design/rendering.md](design/rendering.md) | 跨平台 UI 与自绘渲染器（2026-09-13）：显示面与控件面的区分、Flutter / Avalonia / WebView 的调研结论、主题的两条路、tiny-skia + cosmic-text 的 spike 结果与两平台接入 |
 | [design/aux-code.md](design/aux-code.md) | 辅码（2026-09-14）：触发键与过滤语义、Rime 码表导入、笔画原生表与大陆序覆盖、候选注记与设置界面 |
