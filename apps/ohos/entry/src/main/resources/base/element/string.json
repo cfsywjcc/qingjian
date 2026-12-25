@@ -33,6 +33,10 @@
       "value": "语音输入需要使用麦克风把你说的话转成文字"
     },
     {
+      "name": "control_device_reason",
+      "value": "全键盘工具需要向系统注入 Ctrl 等组合键，供输入框完成复制、粘贴、全选等操作"
+    },
+    {
       "name": "subtype_pinyin26",
       "value": "拼音 26 键"
     },

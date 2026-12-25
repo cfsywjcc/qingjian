@@ -423,8 +423,13 @@ export class ImeSession {
       // 英文态也走引擎：字母进组句出英文词候选（对齐安卓 Composer 的 englishCandidates 缺省开）。
       // 之前直接 commit 把英文词表彻底绕过，英文引擎等于没接。英文的大小写跟着大写键走，
       // 引擎的英文词表按小写码查询，候选词形由词表给（Compa → Company）。
+      // 设置「英文也接入输入内核」关掉时退回直接上屏（纯直通，不给英文候选）。
       const c = shift > 0 && !explicit ? ch.toUpperCase() : ch.toLowerCase();
       ImeSession.consumeShift();
+      if (!ImePrefs.englishEngine()) {
+        ImeSession.commit(c);
+        return;
+      }
       if (!ImeEngine.ready()) {
         ImeSession.commit(c);
         return;
@@ -473,6 +478,12 @@ export class ImeSession {
         ImeSession.applyFrame(ImeEngine.select(0));
       }
       ImeSession.commit(ch.toUpperCase());
+      return;
+    }
+    // 设置「英文也接入输入内核」关掉时：英文态小写直接上屏，不进引擎不出候选
+    const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+    if (!chinese && !ImePrefs.englishEngine()) {
+      ImeSession.commit(ch.toLowerCase());
       return;
     }
     if (!ImeEngine.ready()) {
@@ -1024,12 +1035,16 @@ export class ImeSession {
     if (ImeEngine.ready()) {
       ImeSession.applyFrame(ImeEngine.setEnglishMode(!next));
     }
+    // 全键盘形态不因中英切换而退出：只更新 PREV_MODE（退出全键盘时回到对应语言的 26 / 九宫格）
+    const keepFullKeyboard = mode === ImeState.MODE_FULLKB;
     if (!next) {
       // 记下当前中文键盘形态；数字键盘、面板等临时形态不当成中文形态
       if (mode === ImeState.MODE_NINE || mode === ImeState.MODE_QWERTY) {
         AppStorage.setOrCreate(ImeState.ZH_MODE, mode);
       }
-      AppStorage.setOrCreate(ImeState.MODE, ImeState.MODE_QWERTY);
+      if (!keepFullKeyboard) {
+        AppStorage.setOrCreate(ImeState.MODE, ImeState.MODE_QWERTY);
+      }
       AppStorage.setOrCreate(ImeState.PREV_MODE, ImeState.MODE_QWERTY);
       AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
     } else {
@@ -1037,7 +1052,9 @@ export class ImeSession {
       if (back !== ImeState.MODE_NINE && back !== ImeState.MODE_QWERTY) {
         back = ImeState.MODE_QWERTY;
       }
-      AppStorage.setOrCreate(ImeState.MODE, back);
+      if (!keepFullKeyboard) {
+        AppStorage.setOrCreate(ImeState.MODE, back);
+      }
       AppStorage.setOrCreate(ImeState.PREV_MODE, back);
       AppStorage.setOrCreate(ImeState.SHIFT, ImeState.SHIFT_OFF);
     }
@@ -1198,6 +1215,15 @@ export class ImeSession {
       ImeSession.applyFrame(ImeEngine.escape());
     }
     ImeSession.setMode(ImeState.MODE_EDIT);
+  }
+
+  /** 打开全键盘工具页（按鸿蒙 PC 笔记本键盘布局复刻）；组字先清掉——
+   *  这页的字母数字标点直接原样上屏，不过拼音引擎 */
+  public static openFullKeyboard(): void {
+    if (ImeState.hasComposition() && ImeEngine.ready()) {
+      ImeSession.applyFrame(ImeEngine.escape());
+    }
+    ImeSession.setMode(ImeState.MODE_FULLKB);
   }
 
   /** 打开输入方式 */

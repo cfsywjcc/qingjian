@@ -686,6 +686,16 @@ export class ImePrefs {
     ImePrefs.setBool('fullWidthPunct', on);
   }
 
+  /** 英文也接入输入内核（缺省开）：英文态字母进引擎组词、候选栏出英文词候选；
+   *  关掉后英文态字母直接上屏（不给英文候选，等同安卓 english_candidates = false 的直通） */
+  public static englishEngine(): boolean {
+    return ImePrefs.getBool('englishEngine', true);
+  }
+
+  public static setEnglishEngine(on: boolean): void {
+    ImePrefs.setBool('englishEngine', on);
+  }
+
   /** 拼 InputOptions（字段名同 PC 配置，与安卓 options.rs 一致），交给 Session::set_options */
   public static optionsObject(): InputOptionsJson {
     const options: InputOptionsJson = {
@@ -813,6 +823,7 @@ export class ImePrefs {
       disabledDictionaries: ImePrefs.disabledDictionaries(),
       fullWidthPunct: ImePrefs.fullWidthPunctuation(),
       englishInChinese: ImePrefs.getBool('englishInChinese', true),
+      englishEngine: ImePrefs.englishEngine(),
       learning: ImePrefs.getBool('learning', true),
       holdSelections: ImePrefs.getBool('holdSelections', true),
       spellingCorrection: ImePrefs.getBool('spellingCorrection', true),
@@ -901,6 +912,9 @@ export class ImePrefs {
       }
       if (s.englishInChinese !== undefined) {
         ImePrefs.setOptionFlag('englishInChinese', s.englishInChinese);
+      }
+      if (s.englishEngine !== undefined) {
+        ImePrefs.setEnglishEngine(s.englishEngine);
       }
       if (s.learning !== undefined) {
         ImePrefs.setOptionFlag('learning', s.learning);

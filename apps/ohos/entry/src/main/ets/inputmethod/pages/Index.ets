@@ -20,6 +20,7 @@ import { PiecesPanel } from '../components/PiecesPanel';
 import { KeyboardPicker } from '../components/KeyboardPicker';
 import { FunctionsPanel } from '../components/FunctionsPanel';
 import { EditPanel } from '../components/EditPanel';
+import { FullKeyboardPanel } from '../components/FullKeyboardPanel';
 import { ToolbarTune } from '../components/ToolbarTune';
 import { ResizeOverlay } from '../components/ResizeOverlay';
 import { NoticeBar } from '../components/NoticeBar';
@@ -102,6 +103,7 @@ struct ImePanel {
       || this.mode === ImeState.MODE_NINE || this.mode === ImeState.MODE_NUMBER
       || this.mode === ImeState.MODE_SYMBOL_PAD
       || this.mode === ImeState.MODE_RESIZE
+      || this.mode === ImeState.MODE_FULLKB
       || this.mode === ImeState.MODE_VOICE_NOTICE;
   }
 
@@ -391,7 +393,11 @@ struct ImePanel {
         // 顶对齐：面板为避开系统底部导航条而多申请的高度留在 Stack 底部，键盘内容不会被压到底部
         // （若按 Bottom 对齐，内容会沉到底部重新被导航条盖住）。
         Stack({ alignContent: Alignment.Top }) {
-          if (this.mode === ImeState.MODE_RESIZE) {
+          if (this.mode === ImeState.MODE_FULLKB) {
+            // 全键盘工具：键区换成笔记本全键盘，上面照常是工具栏 / 候选条；
+            // 字母等按键经事件注入走输入法组句，候选在候选条里显示
+            FullKeyboardPanel()
+          } else if (this.mode === ImeState.MODE_RESIZE) {
             if (this.useZhuyin()) {
               ZhuyinKeyboard()
             } else {

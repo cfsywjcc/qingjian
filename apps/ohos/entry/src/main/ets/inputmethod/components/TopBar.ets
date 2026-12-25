@@ -13,6 +13,7 @@ export struct TopBar {
   @StorageProp(ImeState.PAL_KEY) palKey: string = '#FFFFFF';
   @StorageProp(ImeState.CANDIDATE_SCALE) candScale: number = 1;
   @StorageProp(ImeState.PAL_BRAND) palBrand: string = '#6E9237';
+  @StorageProp(ImeState.PAL_ON_BRAND) palOnBrand: string = '#1F221A';
   @StorageProp(ImeState.PAL_SHADOW) palShadow: string = '#BDC1BA';
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
   @StorageProp(ImeState.PAL_FAINT) palFaint: string = '#D8D8DC';
@@ -42,6 +43,13 @@ export struct TopBar {
       ImeSession.openClipboard(0);
     } else if (id === 'edit') {
       ImeSession.openEdit();
+    } else if (id === 'fullkb') {
+      // 已在全键盘工具页：再点一下回输入键盘
+      if (ImeState.mode() === ImeState.MODE_FULLKB) {
+        ImeSession.backToPrevMode();
+      } else {
+        ImeSession.openFullKeyboard();
+      }
     } else if (id === 'resize') {
       ImeSession.openResize();
     } else if (id === 'float') {
@@ -49,8 +57,16 @@ export struct TopBar {
     }
   }
 
-  /** 工具图标色：开着的工具（悬浮 / 语音面板）用品牌色 */
+  /** 全键盘工具亮着（全键盘形态）：按钮用主题强调色实底提示，再点一下退出 */
+  private fullkbOn(): boolean {
+    return this.mode === ImeState.MODE_FULLKB;
+  }
+
+  /** 工具图标色：开着的工具（悬浮 / 语音面板）用品牌色；全键盘亮着是强调色底配反色字 */
   private tintOf(id: string): ResourceColor {
+    if (id === 'fullkb' && this.fullkbOn()) {
+      return this.palOnBrand;
+    }
     if (id === 'float' && this.floating) {
       return this.palBrand;
     }
@@ -63,11 +79,19 @@ export struct TopBar {
     return this.palGloss;
   }
 
+  private toolBg(id: string): ResourceColor {
+    if (id === 'fullkb' && this.fullkbOn()) {
+      return this.palBrand;
+    }
+    return Color.Transparent;
+  }
+
   /** 工具项的复用键：开 / 关状态影响图标色，必须带上 */
   private toolKey(id: string): string {
     const active = (id === 'float' && this.floating)
       || (id === 'voice' && this.mode === ImeState.MODE_VOICE)
-      || (id === 'handwrite' && this.mode === ImeState.MODE_HANDWRITE);
+      || (id === 'handwrite' && this.mode === ImeState.MODE_HANDWRITE)
+      || (id === 'fullkb' && this.mode === ImeState.MODE_FULLKB);
     return `tool_${id}_${active ? 'on' : 'off'}`;
   }
 
@@ -130,7 +154,7 @@ export struct TopBar {
                     Glyph({ icon: toolIcon(id), iconSize: 19, tint: this.tintOf(id) })
                   }
                 }
-                .backgroundColor(Color.Transparent)
+                .backgroundColor(this.toolBg(id))
                 .width(50)
                 .height(40)
                 .padding(0)

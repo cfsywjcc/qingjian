@@ -53,6 +53,7 @@ export struct InputSettingsPage {
   @State followUps: boolean = true;
   @State fullWidth: boolean = true;
   @State englishInChinese: boolean = true;
+  @State englishEngine: boolean = true;
   @State learning: boolean = true;
   @State spChoices: SpChoice[] = FALLBACK_SHUANGPIN_CHOICES;
   @State spScheme: string = 'xiaohe';
@@ -68,6 +69,7 @@ export struct InputSettingsPage {
     this.followUps = ImePrefs.optionFlag('followUps', true);
     this.fullWidth = ImePrefs.fullWidthPunctuation();
     this.englishInChinese = ImePrefs.optionFlag('englishInChinese', true);
+    this.englishEngine = ImePrefs.englishEngine();
     this.learning = ImePrefs.optionFlag('learning', true);
     const rawChoices = ImeEngine.shuangpinChoices();
     if (rawChoices !== null && Array.isArray(rawChoices)) {
@@ -237,7 +239,7 @@ export struct InputSettingsPage {
             desc: '中文键盘的标点出，。',
             on: this.fullWidth,
             index: 0,
-            total: 3,
+            total: 4,
             onChange: (on: boolean): void => {
               this.fullWidth = on;
               ImeSession.setFullWidthPunctuation(on);
@@ -247,10 +249,22 @@ export struct InputSettingsPage {
             title: '打拼音时给英文词',
             on: this.englishInChinese,
             index: 1,
-            total: 3,
+            total: 4,
             onChange: (on: boolean): void => {
               this.englishInChinese = on;
               this.setOption('englishInChinese', on);
+            }
+          })
+          SetSwitchRow({
+            title: '英文也接入输入内核',
+            desc: '英文态字母也进内核组词，候选栏显示英文候选（全键盘同样生效）；关掉后字母直接上屏',
+            on: this.englishEngine,
+            index: 2,
+            total: 4,
+            onChange: (on: boolean): void => {
+              this.englishEngine = on;
+              ImePrefs.setEnglishEngine(on);
+              ImeSession.applyOptions();
             }
           })
           Row() {

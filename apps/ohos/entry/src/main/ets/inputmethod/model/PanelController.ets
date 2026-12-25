@@ -826,10 +826,12 @@ export class PanelController {
       ImeSubtype.onSystemSubtype(subtype.id, subtype.name);
     });
     // 物理键盘（M7.1）：keyEvent 返回 true 消费 / false 冒泡给应用；
-    // 没有输入会话时全放行。设置页关掉「监听物理键盘」时一律放行（按键归应用 / 系统）。
+    // 没有输入会话时全放行。设置页关掉「监听物理键盘」时一律放行（按键归应用 / 系统）；
+    // 全键盘面板（MODE_FULLKB）例外：它的字母 / 空格 / 退格全靠注入按键事件回输入法，
+    // 必须在这里消费进组句 / 候选（不受「监听物理键盘」开关影响，手机 / 平板没开也能用）。
     // SDK 要求 off 时传同一个回调，保存引用
     const keyEventCallback = (event: KeyEvent): boolean => {
-      if (!ImePrefs.physKeys()) {
+      if (!ImePrefs.physKeys() && ImeState.mode() !== ImeState.MODE_FULLKB) {
         return false;
       }
       return PhysicalKeys.handle(event, PanelController.hasClient());

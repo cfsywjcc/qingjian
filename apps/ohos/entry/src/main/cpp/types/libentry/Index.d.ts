@@ -107,3 +107,9 @@ export const handwriteClear: (handle: number) => string | undefined;
 export const asset: (request: string) => string | undefined;
 export const assetInstallAsync: (request: string) => number;
 export const assetInstallPoll: (job: number) => string | undefined;
+
+// ---------- 全键盘：组合键注入（NDK libohinput，API 12+；授权弹窗 API 20+） ----------
+export const injectKeyCombo: (mods: number[], keyCode: number) => number;
+export const injectKey: (keyCode: number) => number;
+export const injectAuthorizedStatus: () => number;
+export const requestInjectAuthorize: () => number;

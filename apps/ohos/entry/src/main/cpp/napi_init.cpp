@@ -4,8 +4,14 @@
 
 #include "napi/native_api.h"
 
+#include <dlfcn.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 extern "C" {
 const char *qj_version();
@@ -1094,6 +1100,207 @@ napi_value AssetInstallPoll(napi_env env, napi_callback_info info) {
     return MakeFrame(env, qj_asset_install_poll(job));
 }
 
+// ---------- 全键盘：组合键注入（NDK C API multimodalinput/oh_input_manager.h，API 12+） ----------
+// 走 libohinput.so：OH_Input_CreateKeyEvent / SetKeyEventKeyCode / SetKeyEventAction / InjectKeyEvent。
+// 一次完整序列 = 修饰键按下 → 目标键按下 / 抬起 → 修饰键逆序抬起（每步隔十来毫秒，系统按顺序识别）。
+// API 20+ 另有 OH_Input_RequestInjection / OH_Input_QueryAuthorizedStatus：没有
+// ohos.permission.CONTROL_DEVICE 时由系统弹窗向用户申请注入授权。
+// 不直接链接 libohinput.so：老设备缺新符号也能加载 libentry.so，运行时按 dlsym 结果降级。
+struct Input_KeyEvent;
+
+constexpr int32_t kKeyActionDown = 1;       // Input_KeyEventAction::KEY_ACTION_DOWN
+constexpr int32_t kKeyActionUp = 2;         // Input_KeyEventAction::KEY_ACTION_UP
+constexpr int32_t kInjectUnsupported = 801; // INPUT_DEVICE_NOT_SUPPORTED
+
+using CreateKeyEventFn = Input_KeyEvent *(*)();
+using DestroyKeyEventFn = void (*)(Input_KeyEvent **);
+using SetKeyEventActionFn = void (*)(Input_KeyEvent *, int32_t);
+using SetKeyEventKeyCodeFn = void (*)(Input_KeyEvent *, int32_t);
+using SetKeyEventActionTimeFn = void (*)(Input_KeyEvent *, int64_t);
+using InjectKeyEventFn = int32_t (*)(const Input_KeyEvent *);
+using InjectAuthorizeCallback = void (*)(int32_t);
+using RequestInjectionFn = int32_t (*)(InjectAuthorizeCallback);
+using QueryAuthorizedStatusFn = int32_t (*)(int32_t *);
+
+struct OhInputApi {
+    CreateKeyEventFn create = nullptr;
+    DestroyKeyEventFn destroy = nullptr;
+    SetKeyEventActionFn set_action = nullptr;
+    SetKeyEventKeyCodeFn set_key_code = nullptr;
+    SetKeyEventActionTimeFn set_time = nullptr;
+    InjectKeyEventFn inject = nullptr;
+    RequestInjectionFn request = nullptr;
+    QueryAuthorizedStatusFn query = nullptr;
+    bool loaded = false;
+};
+
+OhInputApi &OhInput() {
+    static OhInputApi api;
+    if (api.loaded) {
+        return api;
+    }
+    api.loaded = true;
+    void *handle = dlopen("libohinput.so", RTLD_LAZY | RTLD_LOCAL);
+    if (handle == nullptr) {
+        return api;
+    }
+    api.create = reinterpret_cast<CreateKeyEventFn>(dlsym(handle, "OH_Input_CreateKeyEvent"));
+    api.destroy = reinterpret_cast<DestroyKeyEventFn>(dlsym(handle, "OH_Input_DestroyKeyEvent"));
+    api.set_action = reinterpret_cast<SetKeyEventActionFn>(dlsym(handle, "OH_Input_SetKeyEventAction"));
+    api.set_key_code = reinterpret_cast<SetKeyEventKeyCodeFn>(dlsym(handle, "OH_Input_SetKeyEventKeyCode"));
+    api.set_time = reinterpret_cast<SetKeyEventActionTimeFn>(dlsym(handle, "OH_Input_SetKeyEventActionTime"));
+    api.inject = reinterpret_cast<InjectKeyEventFn>(dlsym(handle, "OH_Input_InjectKeyEvent"));
+    api.request = reinterpret_cast<RequestInjectionFn>(dlsym(handle, "OH_Input_RequestInjection"));
+    api.query = reinterpret_cast<QueryAuthorizedStatusFn>(dlsym(handle, "OH_Input_QueryAuthorizedStatus"));
+    return api;
+}
+
+// 授权弹窗的回调（系统在别的线程回调）：记下最新状态，给 query 不可用时兜底
+std::atomic<int32_t> gInjectAuthStatus{-1};
+
+void OnInjectAuthorized(int32_t status) {
+    gInjectAuthStatus.store(status);
+}
+
+// 注入单个按键事件（按下 / 抬起），返回 INPUT_SUCCESS(0) 或错误码
+int32_t InjectOneKey(OhInputApi &api, int32_t key_code, int32_t action) {
+    Input_KeyEvent *event = api.create();
+    if (event == nullptr) {
+        return -1;
+    }
+    api.set_key_code(event, key_code);
+    api.set_action(event, action);
+    if (api.set_time != nullptr) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        api.set_time(event, static_cast<int64_t>(now.tv_sec) * 1000000LL + now.tv_nsec / 1000);
+    }
+    int32_t result = api.inject(event);
+    api.destroy(&event);
+    return result;
+}
+
+int32_t InjectKeyCombo(const std::vector<int32_t> &mods, int32_t key_code) {
+    OhInputApi &api = OhInput();
+    if (api.inject == nullptr || api.create == nullptr || api.destroy == nullptr ||
+        api.set_action == nullptr || api.set_key_code == nullptr) {
+        return kInjectUnsupported;
+    }
+    std::vector<int32_t> pressed;
+    int32_t failure = 0;
+    for (int32_t code : mods) {
+        int32_t result = InjectOneKey(api, code, kKeyActionDown);
+        if (result != 0) {
+            failure = result;
+            break;
+        }
+        pressed.push_back(code);
+        usleep(12000);
+    }
+    if (failure == 0) {
+        int32_t down = InjectOneKey(api, key_code, kKeyActionDown);
+        usleep(12000);
+        int32_t up = InjectOneKey(api, key_code, kKeyActionUp);
+        failure = down != 0 ? down : up;
+    }
+    // 不管目标键成没成，按下的修饰键都要逆序收回，避免 Ctrl 卡在系统里
+    for (size_t i = pressed.size(); i > 0; --i) {
+        usleep(8000);
+        int32_t result = InjectOneKey(api, pressed[i - 1], kKeyActionUp);
+        if (result != 0 && failure == 0) {
+            failure = result;
+        }
+    }
+    return failure;
+}
+
+// 单键注入：按下 → 隔一点 → 抬起（Esc、F1–F12、Fn 功能键、PrtSc、小艺键等无本地文字动作的键）
+int32_t InjectSingleKey(int32_t key_code) {
+    OhInputApi &api = OhInput();
+    if (api.inject == nullptr || api.create == nullptr || api.destroy == nullptr ||
+        api.set_action == nullptr || api.set_key_code == nullptr) {
+        return kInjectUnsupported;
+    }
+    int32_t down = InjectOneKey(api, key_code, kKeyActionDown);
+    usleep(12000);
+    int32_t up = InjectOneKey(api, key_code, kKeyActionUp);
+    return down != 0 ? down : up;
+}
+
+bool GetInt32Value(napi_env env, napi_value value, int32_t *out) {
+    return value != nullptr && napi_get_value_int32(env, value, out) == napi_ok;
+}
+
+bool GetInt32Array(napi_env env, napi_value value, std::vector<int32_t> *out) {
+    bool is_array = false;
+    if (value == nullptr || napi_is_array(env, value, &is_array) != napi_ok || !is_array) {
+        return false;
+    }
+    uint32_t length = 0;
+    if (napi_get_array_length(env, value, &length) != napi_ok) {
+        return false;
+    }
+    for (uint32_t i = 0; i < length && i < 4; i++) {
+        napi_value item = nullptr;
+        int32_t code = 0;
+        if (napi_get_element(env, value, i, &item) != napi_ok || !GetInt32Value(env, item, &code)) {
+            return false;
+        }
+        out->push_back(code);
+    }
+    return true;
+}
+
+napi_value CreateInt32Value(napi_env env, int32_t value) {
+    napi_value result;
+    napi_create_int32(env, value, &result);
+    return result;
+}
+
+// injectKeyCombo(mods: number[], keyCode: number): number —— 0 成功；201 无注入权限；801 不支持
+napi_value InjectKeyComboNapi(napi_env env, napi_callback_info info) {
+    napi_value args[2] = {nullptr};
+    std::vector<int32_t> mods;
+    int32_t key_code = 0;
+    if (!GetArgs(env, info, 2, args) || !GetInt32Array(env, args[0], &mods) ||
+        !GetInt32Value(env, args[1], &key_code)) {
+        return CreateInt32Value(env, 401); // INPUT_PARAMETER_ERROR
+    }
+    return CreateInt32Value(env, InjectKeyCombo(mods, key_code));
+}
+
+// injectKey(keyCode: number): number —— 单键按下 / 抬起；0 成功，201 无注入权限，801 不支持
+napi_value InjectKeyNapi(napi_env env, napi_callback_info info) {
+    napi_value args[1] = {nullptr};
+    int32_t key_code = 0;
+    if (!GetArgs(env, info, 1, args) || !GetInt32Value(env, args[0], &key_code)) {
+        return CreateInt32Value(env, 401); // INPUT_PARAMETER_ERROR
+    }
+    return CreateInt32Value(env, InjectSingleKey(key_code));
+}
+
+// injectAuthorizedStatus(): number —— 0 未授权 / 2 已授权（Input_InjectionStatus）/ -1 不支持或失败
+napi_value InjectAuthorizedStatus(napi_env env, napi_callback_info info) {
+    (void)info;
+    OhInputApi &api = OhInput();
+    int32_t status = -1;
+    if (api.query != nullptr && api.query(&status) == 0) {
+        return CreateInt32Value(env, status);
+    }
+    return CreateInt32Value(env, gInjectAuthStatus.load());
+}
+
+// requestInjectAuthorize(): number —— 拉起系统授权弹窗；返回 Input_Result
+// （0 已发起，3900005 授权中，3900007 本应用已授权，3900008 其他应用已授权，801 不支持）
+napi_value RequestInjectAuthorize(napi_env env, napi_callback_info info) {
+    (void)info;
+    OhInputApi &api = OhInput();
+    if (api.request == nullptr) {
+        return CreateInt32Value(env, kInjectUnsupported);
+    }
+    return CreateInt32Value(env, api.request(&OnInjectAuthorized));
+}
+
 EXTERN_C_START
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
@@ -1192,6 +1399,11 @@ napi_value Init(napi_env env, napi_value exports) {
         {"asset", nullptr, Asset, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"assetInstallAsync", nullptr, AssetInstallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"assetInstallPoll", nullptr, AssetInstallPoll, nullptr, nullptr, nullptr, napi_default, nullptr},
+        // 全键盘：组合键注入（libohinput，NDK C API）
+        {"injectKeyCombo", nullptr, InjectKeyComboNapi, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"injectKey", nullptr, InjectKeyNapi, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"injectAuthorizedStatus", nullptr, InjectAuthorizedStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"requestInjectAuthorize", nullptr, RequestInjectAuthorize, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

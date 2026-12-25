@@ -17,6 +17,7 @@ import { PhraseEditor } from '../inputmethod/components/PhraseEditor';
 import { PiecesPanel } from '../inputmethod/components/PiecesPanel';
 import { KeyboardPicker } from '../inputmethod/components/KeyboardPicker';
 import { FunctionsPanel } from '../inputmethod/components/FunctionsPanel';
+import { FullKeyboardPanel } from '../inputmethod/components/FullKeyboardPanel';
 import { ToolbarTune } from '../inputmethod/components/ToolbarTune';
 import { ResizeOverlay } from '../inputmethod/components/ResizeOverlay';
 import { NoticeBar } from '../inputmethod/components/NoticeBar';
@@ -75,7 +76,8 @@ struct PanelPreview {
   private isKeyboardMode(): boolean {
     return this.mode === ImeState.MODE_QWERTY || this.mode === ImeState.MODE_NINE
       || this.mode === ImeState.MODE_NUMBER || this.mode === ImeState.MODE_SYMBOL_PAD
-      || this.mode === ImeState.MODE_RESIZE || this.mode === ImeState.MODE_VOICE_NOTICE;
+      || this.mode === ImeState.MODE_RESIZE || this.mode === ImeState.MODE_FULLKB
+      || this.mode === ImeState.MODE_VOICE_NOTICE;
   }
 
   /** 悬浮编辑框预览 chip：开 / 关叠加层并同步键区高度基准（面板总高加了 190） */
@@ -145,6 +147,7 @@ struct PanelPreview {
         this.chip('拆词', ImeState.MODE_PIECES)
         this.chip('输入方式', ImeState.MODE_PICKER)
         this.chip('功能', ImeState.MODE_FUNCTIONS)
+        this.chip('全键盘', ImeState.MODE_FULLKB)
         this.chip('工具栏', ImeState.MODE_TOOLBAR_TUNE)
         this.chip('高度', ImeState.MODE_RESIZE)
         this.chip('语音提示', ImeState.MODE_VOICE_NOTICE)
@@ -168,7 +171,9 @@ struct PanelPreview {
             } else {
               TopBar()
             }
-            if (this.mode === ImeState.MODE_RESIZE) {
+            if (this.mode === ImeState.MODE_FULLKB) {
+              FullKeyboardPanel()
+            } else if (this.mode === ImeState.MODE_RESIZE) {
               ResizeOverlay()
               if (this.useZhuyin()) {
                 ZhuyinKeyboard()

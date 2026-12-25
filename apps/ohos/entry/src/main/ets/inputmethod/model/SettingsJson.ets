@@ -100,6 +100,7 @@ export interface TransferSettingsJson {
   disabledDictionaries?: string[];
   fullWidthPunct?: boolean;
   englishInChinese?: boolean;
+  englishEngine?: boolean;
   learning?: boolean;
   holdSelections?: boolean;
   spellingCorrection?: boolean;

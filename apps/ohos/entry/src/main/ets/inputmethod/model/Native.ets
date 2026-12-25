@@ -667,6 +667,46 @@ export class Native {
       return { ok: false, message: '内核返回的不是 JSON' };
     }
   }
+
+  /**
+   * 全键盘的组合键注入（napi_init.cpp 走 NDK libohinput，API 12+，不依赖 API 26 的 ETS 注入）：
+   * 一次完整序列 = 修饰键按下 → 目标键按下 / 抬起 → 修饰键逆序抬起。
+   * 返回 0 成功；201 无注入权限（可调 requestInjectAuthorize 弹窗申请）；801 设备 / 系统不支持；-1 内核没装好。
+   */
+  public static injectKeyCombo(mods: number[], keyCode: number): number {
+    if (native === undefined) {
+      return -1;
+    }
+    return native.injectKeyCombo(mods, keyCode);
+  }
+
+  /** 单键注入（按下 → 抬起）：Esc、F1–F12 / Fn 功能键、PrtSc、小艺键等无本地文字动作的键。
+   *  返回 0 成功；201 无注入权限；801 设备 / 系统不支持；-1 内核没装好。 */
+  public static injectKey(keyCode: number): number {
+    if (native === undefined) {
+      return -1;
+    }
+    return native.injectKey(keyCode);
+  }
+
+  /** 注入授权状态：2 已授权、0 未授权（Input_InjectionStatus）；-1 不支持或未取到 */
+  public static injectAuthorizedStatus(): number {
+    if (native === undefined) {
+      return -1;
+    }
+    return native.injectAuthorizedStatus();
+  }
+
+  /**
+   * 拉起系统的按键注入授权弹窗（OH_Input_RequestInjection，API 20+）。
+   * 返回 0 已发起；3900005 授权中；3900007 本应用已授权；3900008 其他应用已授权；801 不支持。
+   */
+  public static requestInjectAuthorize(): number {
+    if (native === undefined) {
+      return -1;
+    }
+    return native.requestInjectAuthorize();
+  }
 }
 
 /** JSON 字符串转对象；undefined / 解析失败返回 null */

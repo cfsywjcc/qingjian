@@ -71,6 +71,8 @@ export const ALL_TOOLS: ToolDef[] = [
   new ToolDef('clipboard', '剪贴板'),
   // 编辑面板：光标 / 选择 / 复制粘贴（参考简单输入法编辑页）
   new ToolDef('edit', '编辑'),
+  // 全键盘：按鸿蒙 PC 笔记本键盘布局复刻的完整键盘页（直接上屏）
+  new ToolDef('fullkb', '全键盘'),
   new ToolDef('resize', '键盘高度'),
   // 悬浮键盘：面板切成可拖动的悬浮窗，再点一次回固定键盘
   new ToolDef('float', '悬浮')
@@ -78,7 +80,10 @@ export const ALL_TOOLS: ToolDef[] = [
 
 /** 工具 id → 文字字形；空串表示用 toolIcon 的系统符号（少数工具没有合适的内置符号） */
 export function toolGlyph(id: string): string {
-  return id === 'float' ? '浮' : '';
+  if (id === 'float') {
+    return '浮';
+  }
+  return id === 'fullkb' ? '全' : '';
 }
 
 /** 工具 id → 图标；$r 只能用字面量，所以集中在这里用分支 */
@@ -343,6 +348,8 @@ export class ImeState {
   public static readonly MODE_FUNCTIONS: string = 'functions';
   /** 编辑面板（光标 / 选择 / 复制粘贴，参考简单输入法编辑页） */
   public static readonly MODE_EDIT: string = 'edit';
+  /** 全键盘工具页（按鸿蒙 PC 笔记本键盘布局复刻，直接上屏） */
+  public static readonly MODE_FULLKB: string = 'fullkb';
   /** 定制工具栏 */
   public static readonly MODE_TOOLBAR_TUNE: string = 'toolbarTune';
   /** 键盘高度 */
