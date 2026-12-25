@@ -40,6 +40,8 @@ export struct TopBar {
       ImeSession.openSymbol(0);
     } else if (id === 'clipboard') {
       ImeSession.openClipboard(0);
+    } else if (id === 'edit') {
+      ImeSession.openEdit();
     } else if (id === 'resize') {
       ImeSession.openResize();
     } else if (id === 'float') {

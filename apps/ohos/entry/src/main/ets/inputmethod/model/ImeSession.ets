@@ -757,7 +757,8 @@ export class ImeSession {
   /** 退格：组字中缩码，否则删输入框字符。
    *  候选条上放着上屏后的联想词 / 电话邮箱 / 「撤销」这类补全时，先只收起候选条，不动输入框里的字；
    *  再点一次删除才删输入框字符。
-   *  组句外刚补完一对时（光标前后正是这一对）连右半边一起删（同安卓）。 */
+   *  组句外刚补完一对时（光标前后正是这一对）连右半边一起删（同安卓）。
+   *  长按连发（repeat）：组字中整段一次清空；组字外连删输入框。 */
   public static backspace(repeat: boolean = false): void {
     // 语音输入待上屏时：删除键先撤回语音（不删输入框文字）；撤回后长按也不再连删
     if (ImeSession.withdrawVoice()) {
@@ -779,6 +780,12 @@ export class ImeSession {
       }
     }
     if (ImeState.hasComposition()) {
+      if (repeat) {
+        // 长按删除：整段组字一次清空（同「重输」清拼音），不逐字缩码，也不碰输入框里已上屏的文本；
+        // 下一次点按 / 长按才轮到删输入框
+        ImeSession.applyFrame(ImeEngine.escape());
+        return;
+      }
       ImeSession.applyFrame(ImeEngine.backspace(repeat));
       return;
     }
@@ -1182,6 +1189,15 @@ export class ImeSession {
   public static openFunctions(tab: number): void {
     AppStorage.setOrCreate(ImeState.FN_TAB, tab);
     ImeSession.setMode(ImeState.MODE_FUNCTIONS);
+  }
+
+  /** 打开编辑面板（光标 / 选择 / 复制粘贴，参考简单输入法编辑页）；组字先清掉——
+   *  编辑面板操作的是输入框文本，拼音组字不在输入框里，留着只会挡住光标移动 */
+  public static openEdit(): void {
+    if (ImeState.hasComposition() && ImeEngine.ready()) {
+      ImeSession.applyFrame(ImeEngine.escape());
+    }
+    ImeSession.setMode(ImeState.MODE_EDIT);
   }
 
   /** 打开输入方式 */

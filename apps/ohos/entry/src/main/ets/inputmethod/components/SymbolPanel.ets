@@ -130,7 +130,7 @@ export struct SymbolPanel {
       if (event.type === TouchType.Down) {
         ImeSession.beginDeleteHold();
         this.delRepeat.start((): void => {
-          ImeSession.backspace();
+          ImeSession.backspace(true);
         });
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.delRepeat.stop();

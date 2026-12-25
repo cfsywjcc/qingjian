@@ -963,6 +963,33 @@ export class PanelController {
     PanelController.moveCursor(3);
   }
 
+  /** 光标按方向选中文本（编辑面板；direction 同 moveCursor：1 上 / 2 下 / 3 左 / 4 右） */
+  public static selectByMovement(direction: number): void {
+    PanelController.textInputClient?.selectByMovement({ direction: direction }).catch((): void => {
+    });
+  }
+
+  /** 按下标区间选中文本（编辑面板的「定位选段」） */
+  public static selectByRange(start: number, end: number): void {
+    PanelController.textInputClient?.selectByRange({ start: start, end: end }).catch((): void => {
+    });
+  }
+
+  /** 发送扩展操作（编辑面板：全选 / 剪切 / 复制 / 粘贴） */
+  public static sendExtendAction(action: inputMethodEngine.ExtendAction): void {
+    PanelController.textInputClient?.sendExtendAction(action).catch((): void => {
+    });
+  }
+
+  /** 读当前光标下标；读不到返回 -1 */
+  public static getTextIndexAtCursor(): Promise<number> {
+    const client = PanelController.textInputClient;
+    if (client === undefined) {
+      return Promise.resolve(-1);
+    }
+    return client.getTextIndexAtCursor().catch((): number => -1);
+  }
+
   /**
    * 成对符号的右半边：光标后正好是它就删掉重新上屏同一个字（光标落到它后面，
    * 等于跳过补过的右半边）；不是（挪过光标）就照常上屏。对标安卓 Composer 的 skip。
@@ -1021,6 +1048,12 @@ export class PanelController {
   public static sendEnter(): void {
     const enterType = AppStorage.get<number>(ImeState.ENTER_TYPE) ?? 0;
     PanelController.textInputClient?.sendKeyFunction(enterType).catch((): void => {
+    });
+  }
+
+  /** 发送换行（编辑面板「换行」：固定 EnterKeyType.NEWLINE，不随输入框的发送 / 搜索变） */
+  public static sendNewline(): void {
+    PanelController.textInputClient?.sendKeyFunction(8).catch((): void => {
     });
   }
 

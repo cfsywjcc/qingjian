@@ -25,8 +25,8 @@ function density(): number {
 
 @Component
 export struct CandidateBar {
-  /** 位图 + 命中区 + 兜底帧数据的一帧快照 */
-  @StorageLink(ImeState.STRIP) strip: StripSnapshot | null = null;
+  /** 位图 + 命中区 + 兜底帧数据的一帧快照；候选整组换新时把横滑位置带回起点 */
+  @StorageLink(ImeState.STRIP) @Watch('onStripUpdated') strip: StripSnapshot | null = null;
   @StorageProp(ImeState.PAL_KEY) palKey: string = '#FFFFFF';
   @StorageProp(ImeState.PAL_TEXT) palText: string = '#272727';
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
@@ -53,6 +53,38 @@ export struct CandidateBar {
   private tapSeq: number = 0;
   /** 气泡选完这一下不再走普通点击 */
   private bubbleConsumed: boolean = false;
+  /** 上一份快照：区分「候选整组换新」与「同帧重画」 */
+  private lastStrip: StripSnapshot | null = null;
+
+  /** 新一帧候选到位：候选整组换新（每次按键一次重建）时横滑位置回起点，
+   *  不然滚到后面选完词，新候选还得滑回去找首选。同帧重画（长按气泡的高亮变化、
+   *  面板形态切换的 refreshSurface）候选内容没变，滚回起点反而丢掉用户的位置。 */
+  private onStripUpdated(): void {
+    const next = this.strip;
+    if (next === null) {
+      return;
+    }
+    const prev = this.lastStrip;
+    this.lastStrip = next;
+    if (prev !== null && prev.preedit === next.preedit
+      && prev.candidates.length === next.candidates.length) {
+      let same = true;
+      for (let i = 0; i < next.candidates.length; i++) {
+        if (prev.candidates[i] !== next.candidates[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        return;
+      }
+    }
+    try {
+      this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    } catch (err) {
+      // Scroll 还没挂载时控制器不可用；布局完成后本来就停在起点
+    }
+  }
 
   /** 最新一帧的位图说明；没有位图时为 null */
   private meta(): NativeStripMeta | null {

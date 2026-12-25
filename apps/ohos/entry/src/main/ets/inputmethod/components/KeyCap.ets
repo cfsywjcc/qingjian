@@ -453,7 +453,8 @@ export struct KeyCap {
             });
           } else {
             this.repeat.start((): void => {
-              fireKey(this.k);
+              // 长按连发按 repeat 进删除：组字中整段清空拼音，组字外连删输入框
+              ImeSession.backspace(true);
             });
           }
         }

@@ -69,6 +69,8 @@ export const ALL_TOOLS: ToolDef[] = [
   new ToolDef('handwrite', '手写'),
   new ToolDef('symbol', '符号'),
   new ToolDef('clipboard', '剪贴板'),
+  // 编辑面板：光标 / 选择 / 复制粘贴（参考简单输入法编辑页）
+  new ToolDef('edit', '编辑'),
   new ToolDef('resize', '键盘高度'),
   // 悬浮键盘：面板切成可拖动的悬浮窗，再点一次回固定键盘
   new ToolDef('float', '悬浮')
@@ -101,6 +103,9 @@ export function toolIcon(id: string): Resource {
   }
   if (id === 'clipboard') {
     return $r('sys.symbol.doc_text_on_doc_text');
+  }
+  if (id === 'edit') {
+    return $r('sys.symbol.square_and_pencil');
   }
   if (id === 'resize') {
     return $r('sys.symbol.arrow_up_and_down_square_portrait');
@@ -336,6 +341,8 @@ export class ImeState {
   public static readonly MODE_PICKER: string = 'picker';
   /** 功能面板 */
   public static readonly MODE_FUNCTIONS: string = 'functions';
+  /** 编辑面板（光标 / 选择 / 复制粘贴，参考简单输入法编辑页） */
+  public static readonly MODE_EDIT: string = 'edit';
   /** 定制工具栏 */
   public static readonly MODE_TOOLBAR_TUNE: string = 'toolbarTune';
   /** 键盘高度 */
@@ -357,7 +364,7 @@ export class ImeState {
 
   /** 默认工具栏工具 */
   public static readonly DEFAULT_TOOLS: string[] =
-    ['safepaste', 'emoji', 'keyboard', 'voice', 'symbol', 'clipboard', 'float'];
+    ['safepaste', 'emoji', 'keyboard', 'voice', 'symbol', 'clipboard', 'edit', 'float'];
 
   /** 已初始化标记：init 在每个 inputStart 都会调，不能把用户改过的开关冲回默认 */
   private static inited: boolean = false;

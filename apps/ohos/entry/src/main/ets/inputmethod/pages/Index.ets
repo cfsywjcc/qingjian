@@ -19,6 +19,7 @@ import { PhraseEditor } from '../components/PhraseEditor';
 import { PiecesPanel } from '../components/PiecesPanel';
 import { KeyboardPicker } from '../components/KeyboardPicker';
 import { FunctionsPanel } from '../components/FunctionsPanel';
+import { EditPanel } from '../components/EditPanel';
 import { ToolbarTune } from '../components/ToolbarTune';
 import { ResizeOverlay } from '../components/ResizeOverlay';
 import { NoticeBar } from '../components/NoticeBar';
@@ -442,6 +443,8 @@ struct ImePanel {
         KeyboardPicker()
       } else if (this.mode === ImeState.MODE_FUNCTIONS) {
         FunctionsPanel()
+      } else if (this.mode === ImeState.MODE_EDIT) {
+        EditPanel()
       } else if (this.mode === ImeState.MODE_TOOLBAR_TUNE) {
         ToolbarTune()
       } else if (this.mode === ImeState.MODE_SETTINGS) {

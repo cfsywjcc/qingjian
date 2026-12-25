@@ -55,14 +55,6 @@ export struct FunctionsPanel {
     maskColor: '#00000000'
   });
 
-  private toast(message: string): void {
-    try {
-      this.getUIContext().getPromptAction().showToast({ message: message });
-    } catch (err) {
-      // 面板还没挂好时提示失败不影响主流程
-    }
-  }
-
   private isOn(id: string): boolean {
     if (id === 'trad') {
       return this.trad;
@@ -138,20 +130,15 @@ export struct FunctionsPanel {
   build() {
     Column() {
       PanelHead({
-        tabs: ['常用功能', '键盘设置'],
+        tabs: ['常用功能'],
         selectedTab: this.tab,
         actionKind: 'gear',
         onBack: (): void => {
           ImeSession.backToPrevMode();
         },
-        onTab: (index: number): void => {
-          if (index === 1) {
-            // 「键盘设置」tab 与宫格里的「设置」进同一个面板内设置页（两个入口都保留）
-            ImeSession.openSettings();
-          }
-        },
         onAction: (): void => {
-          this.toast('完整设置在青简RQ应用里');
+          // 原来的「键盘设置」tab 并到齿轮：点齿轮进面板内设置页
+          ImeSession.openSettings();
         }
       })
 

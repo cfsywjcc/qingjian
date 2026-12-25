@@ -6,15 +6,16 @@
 import { Context } from '@kit.AbilityKit';
 import { media } from '@kit.MediaKit';
 import { audio } from '@kit.AudioKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { ImeState } from './ImeState';
 import { ImePrefs } from './ImePrefs';
 import { PanelController } from './PanelController';
 
-/** 与其他应用同时出声：短音效走通知流即可，不需要抢音频焦点 */
+/** 按键音走媒体音量流（对齐简单输入法 SoundPool）：音量随系统的媒体音量变，而不是通知音量 */
 const RENDERER_INFO: audio.AudioRendererInfo = {
-  usage: audio.StreamUsage.STREAM_USAGE_NOTIFICATION,
-  rendererFlags: 0
+  usage: audio.StreamUsage.STREAM_USAGE_AUDIOBOOK,
+  rendererFlags: 1
 };
 
 export class KeyFeedback {
@@ -25,6 +26,10 @@ export class KeyFeedback {
   private static soundOff: boolean = false;
   private static vibOff: boolean = false;
   private static context: Context | null = null;
+  /** 系统媒体音量（0~1）；播放时乘到音量上，音效跟着媒体音量大小走 */
+  private static mediaVol: number = 1;
+  /** 与其他应用同时出声：音频会话只激活一次 */
+  private static sessionActivated: boolean = false;
 
   /** 输入法扩展 onCreate 调一次；没有权限 / 不支持时直接降级 */
   public static init(context: Context): void {
@@ -49,9 +54,64 @@ export class KeyFeedback {
         .catch((): void => {
           // 音效加载失败只影响声音，振动照常
         });
+      KeyFeedback.watchMediaVolume();
     } catch (error) {
       KeyFeedback.soundOff = true;
     }
+  }
+
+  /** 跟踪系统媒体音量：读一次初值并监听变化（对齐简单输入法的 getVolume / streamVolumeChange） */
+  private static watchMediaVolume(): void {
+    try {
+      const volumeManager = audio.getAudioManager().getVolumeManager();
+      if (deviceInfo.sdkApiVersion >= 20) {
+        // 播放器走 AUDIOBOOK 流，音量也读同一条流（相对音量 0~1，同步返回）
+        KeyFeedback.mediaVol = KeyFeedback.clampVolume(
+          volumeManager.getVolumeByStream(audio.StreamUsage.STREAM_USAGE_AUDIOBOOK));
+        volumeManager.on('streamVolumeChange', audio.StreamUsage.STREAM_USAGE_AUDIOBOOK,
+          (event: audio.StreamVolumeEvent): void => {
+            KeyFeedback.mediaVol = KeyFeedback.clampVolume(event.volume);
+          });
+      } else {
+        // API 20 以前只有音量组接口：媒体流 volumeType 2，绝对音量 0~15 归一化
+        void volumeManager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID)
+          .then((groupManager: audio.AudioVolumeGroupManager): Promise<number> => {
+            return groupManager.getVolume(2);
+          }).then((volume: number): void => {
+            KeyFeedback.mediaVol = KeyFeedback.clampVolume(volume / 15);
+          }).catch((): void => {
+          });
+        volumeManager.on('volumeChange', (event: audio.VolumeEvent): void => {
+          if (event.volumeType === 2) {
+            KeyFeedback.mediaVol = KeyFeedback.clampVolume(event.volume / 15);
+          }
+        });
+      }
+    } catch (error) {
+      // 读不到音量就按最大音量播，不影响按键本身
+    }
+    // 与其他应用同时出声：媒体流要激活音频会话并声明混音，不然可能打断正在放的音乐
+    try {
+      if (!KeyFeedback.sessionActivated) {
+        KeyFeedback.sessionActivated = true;
+        const sessionManager = audio.getAudioManager().getSessionManager();
+        const strategy: audio.AudioSessionStrategy = {
+          concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS
+        };
+        sessionManager.activateAudioSession(strategy).catch((err: BusinessError): void => {
+          KeyFeedback.sessionActivated = false;
+        });
+      }
+    } catch (error) {
+      KeyFeedback.sessionActivated = false;
+    }
+  }
+
+  private static clampVolume(volume: number): number {
+    if (volume <= 0) {
+      return 0;
+    }
+    return volume > 1 ? 1 : volume;
   }
 
   private static async load(file: string): Promise<void> {
@@ -120,8 +180,9 @@ export class KeyFeedback {
       return;
     }
     KeyFeedback.playing++;
+    const volume = 0.55 * KeyFeedback.mediaVol;
     void pool.then((sp: media.SoundPool): Promise<number> => {
-      return sp.play(id, { leftVolume: 0.55, rightVolume: 0.55 });
+      return sp.play(id, { leftVolume: volume, rightVolume: volume });
     }).catch((): void => {
       KeyFeedback.playing = Math.max(0, KeyFeedback.playing - 1);
       KeyFeedback.soundOff = true;

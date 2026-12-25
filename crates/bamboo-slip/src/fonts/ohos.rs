@@ -28,10 +28,14 @@ pub(super) fn ui_weight_fonts() -> Vec<PathBuf> {
 }
 
 /// 汉字：简体一张面，繁体/日文回退另列；中日同形字按简体画（locale 回退由 cosmic-text 按 zh-CN 选）。
+/// HarmonyOS Sans SC 与 Noto Sans CJK 都不含 CJK 扩展区（U+20000 起）的字形，基础词库里有上万条
+/// 扩展区生僻字（Unihan 读音），缺字形时候选条会画成空白但点击照样上屏（真机 2026-12-25 实测）；
+/// 真机自带的汉仪旗黑 L3 补上其中绝大多数，排在后面只当缺字回退。
 pub(super) fn script_fonts(_locale: &str) -> Vec<PathBuf> {
     system(&[
         "HarmonyOS_Sans_SC.ttf",
         "HarmonyOS_Sans_TC.ttf",
+        "HYQiHeiL3.ttf",
         "NotoSansCJK-Regular.ttc",
         "NotoSansSC-Regular.otf",
     ])
