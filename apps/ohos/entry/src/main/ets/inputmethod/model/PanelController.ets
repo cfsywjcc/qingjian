@@ -13,6 +13,7 @@ import { ImeSubtype } from './ImeSubtype';
 import { Palette } from './Palette';
 import { PhysicalKeys } from './PhysicalKeys';
 import { PhysicalDevice } from './PhysicalDevice';
+import { ClipboardWatcher } from './ClipboardWatcher';
 
 /** 键盘高度基准系数：原 90% 档高度重新定义为 100% 档，各档百分比(0.8–1.3)不变、实际高度整体乘 0.9 */
 const KEYBOARD_HEIGHT_BASE: number = 0.9;
@@ -715,6 +716,8 @@ export class PanelController {
       textInputClient: inputMethodEngine.InputClient): void => {
       PanelController.textInputClient = textInputClient;
       PanelController.kbController = kbController;
+      // 剪贴板记录：拿到输入框全文与选区，剪贴板一变就能反推出复制 / 剪切了什么
+      ClipboardWatcher.onInputStart(textInputClient);
       void PanelController.refreshSystemBottom(true);
       // 兜底：display 的 change 事件若错过这次旋转，进新输入框时按当前屏幕尺寸重排一遍
       PanelController.onDisplayChange();
@@ -767,6 +770,7 @@ export class PanelController {
     const inputStopCallback = (): void => {
       // 只复位会话状态；窗口与监听属于 Ability 生命周期，不能在这里销毁
       PanelController.inputToken++;
+      ClipboardWatcher.onInputStop();
       PanelController.textInputClient = undefined;
       PanelController.kbController = undefined;
       // 软键盘临时态随会话一起结束
@@ -850,6 +854,17 @@ export class PanelController {
     };
     PanelController.cursorCallback = cursorCallback;
     PanelController.delegate.on('cursorContextChange', cursorCallback);
+    // 输入框内容 / 选区变化：供剪贴板记录反推复制与剪切（见 ClipboardWatcher）
+    const textChangeCallback = (text: string): void => {
+      ClipboardWatcher.onTextChange(text);
+    };
+    PanelController.textChangeCallback = textChangeCallback;
+    PanelController.delegate.on('textChange', textChangeCallback);
+    const selectionCallback = (oldBegin: number, oldEnd: number, newBegin: number, newEnd: number): void => {
+      ClipboardWatcher.onSelectionChange(oldBegin, oldEnd, newBegin, newEnd);
+    };
+    PanelController.selectionCallback = selectionCallback;
+    PanelController.delegate.on('selectionChange', selectionCallback);
   }
 
   private static inputStopCallback: (() => void) | undefined = undefined;
@@ -857,6 +872,10 @@ export class PanelController {
   private static keyEventCallback: ((event: KeyEvent) => boolean) | undefined = undefined;
 
   private static cursorCallback: ((x: number, y: number, height: number) => void) | undefined = undefined;
+
+  private static textChangeCallback: ((text: string) => void) | undefined = undefined;
+
+  private static selectionCallback: ((oldBegin: number, oldEnd: number, newBegin: number, newEnd: number) => void) | undefined = undefined;
 
   private static unregisterListeners(): void {
     const ability = inputMethodEngine.getInputMethodAbility();
@@ -874,6 +893,14 @@ export class PanelController {
     if (PanelController.cursorCallback) {
       PanelController.delegate.off('cursorContextChange', PanelController.cursorCallback);
       PanelController.cursorCallback = undefined;
+    }
+    if (PanelController.textChangeCallback) {
+      PanelController.delegate.off('textChange', PanelController.textChangeCallback);
+      PanelController.textChangeCallback = undefined;
+    }
+    if (PanelController.selectionCallback) {
+      PanelController.delegate.off('selectionChange', PanelController.selectionCallback);
+      PanelController.selectionCallback = undefined;
     }
   }
 

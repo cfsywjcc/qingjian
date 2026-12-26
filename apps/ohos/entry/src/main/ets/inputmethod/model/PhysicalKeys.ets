@@ -103,6 +103,8 @@ export enum PhyAction {
   BACKSPACE,
   /** 数字选词：index 是候选下标（数字 1 → 0；桌面形态是当前页的第 n 个） */
   SELECT,
+  /** 数字键：组句中选词 / 越界与 0 接进组句，无组句时直接上屏（ImeSession.inputDigit） */
+  DIGIT,
   /** Esc 收回组句（ImeSession.reinput → 引擎 escape） */
   ESCAPE,
   /** Shift 单击切中英 */
@@ -444,8 +446,8 @@ export class PhysicalKeys {
       return decision;
     }
     // 数字 0-9：Shift+数字出上档符号（1 → ! …），不当数字、也不当数字选词；
-    // 无 Shift 时组字中 1-9 选候选（数字 1 → 下标 0），0 与无组字时照常上数字。
-    // 桌面候选窗（M7.2）选当前页的第 n 个（页偏移 + n-1），这一格没有候选就照常上数字
+    // 其余交 ImeSession.inputDigit：组句中 1-9 有对应候选才选词（越界 / 0 接进组句），
+    // 没组句时直接上屏数字（不把数字塞进拼音引擎当组句），注音 / 算式里再由 inputDigit 进引擎
     if (code >= CODE_DIGIT_0 && code <= CODE_DIGIT_9) {
       if (event.shiftKey) {
         const shifted = SHIFT_DIGIT_BY_CODE.get(code);
@@ -453,24 +455,7 @@ export class PhysicalKeys {
           return PhysicalKeys.act(PhyAction.PUNCT, shifted);
         }
       }
-      // 大千注音：数字键是注音符号 / 声调（1 ㄅ、6 ˊ …），全部交进组句，不当选词键
-      if (PhysicalKeys.zhuyinInput()) {
-        return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
-      }
-      // 组字中、或桌面候选窗里有候选（含上屏后的联想词）时 1-9 选候选；否则照常上数字。
-      // 联想词是在上屏之后出现的（这时没有组字），只按 hasComposition 判会让数字永远选不中它们。
-      if (code !== CODE_DIGIT_0
-        && (ImeState.hasComposition() || (PhysicalKeys.desktop() && PhysicalKeys.hasDesktopCandidates()))) {
-        let index = code - CODE_DIGIT_0 - 1;
-        if (PhysicalKeys.desktop()) {
-          index += PhysicalKeys.desktopPage() * DESKTOP_PAGE_SIZE;
-          if (index >= PhysicalKeys.candidatesTotal()) {
-            return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
-          }
-        }
-        return PhysicalKeys.act(PhyAction.SELECT, '', index);
-      }
-      return PhysicalKeys.act(PhyAction.CHAR, String.fromCharCode(code - CODE_DIGIT_0 + 48));
+      return PhysicalKeys.act(PhyAction.DIGIT, String.fromCharCode(code - CODE_DIGIT_0 + 48));
     }
     // 上屏键（PC commit_candidate / commit_raw，仅中文组句、注音除外）：可换空格 / 回车（含 Shift）或符号键
     const commit = PhysicalKeys.tryCommitKey(event);
@@ -601,8 +586,11 @@ export class PhysicalKeys {
   private static run(d: PhyDecision): void {
     switch (d.action) {
       case PhyAction.CHAR:
-        // 数字等非字母：原样上屏
+        // 注音符号等非字母：交进引擎组句
         ImeSession.inputChar(d.text, true);
+        break;
+      case PhyAction.DIGIT:
+        ImeSession.inputDigit(d.text);
         break;
       case PhyAction.LETTER:
         // 物理字母：大小写由本次按键的 unicodeChar + Shift/CapsLock 决定，不走软键盘大写键

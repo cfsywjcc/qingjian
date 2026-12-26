@@ -290,6 +290,9 @@ export class ImeState {
   public static readonly DESKTOP_PAGE: string = 'imeDesktopPage';
   /** 双拼键印（方案 → {initial, finals} 的 JSON），26 键在双拼方案下显示 */
   public static readonly SP_CAPS: string = 'imeSpCaps';
+  /** 设置 / 状态快照的修订号：任一端改了设置或扩展写出新快照就 +1，
+   *  页面订阅它来重读自己的数据（不用等切页重建组件） */
+  public static readonly REVISION: string = 'imeRevision';
 
   // ---------- 键盘配色（keyboardPalette 出的 Palette，切主题 / 深浅色即时生效） ----------
 
@@ -449,6 +452,7 @@ export class ImeState {
     AppStorage.setOrCreate(ImeState.PIECE_TEXT, '');
     AppStorage.setOrCreate(ImeState.PANEL_W, 360);
     AppStorage.setOrCreate(ImeState.PANEL_H, 272);
+    AppStorage.setOrCreate(ImeState.REVISION, 0);
     AppStorage.setOrCreate<object | null>(ImeState.STRIP, null);
     AppStorage.setOrCreate<object | null>(ImeState.DESKTOP, null);
     AppStorage.setOrCreate(ImeState.DESKTOP_W, 0);
@@ -474,8 +478,7 @@ export class ImeState {
   }
 
   /** 中文态基准键盘形态：存盘的布局（ZH_MODE），英文态没有九宫格一律 26 键 */
-  public static baseMode(): string {
-    const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+  public static baseMode(): string {    const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
     return chinese && AppStorage.get<string>(ImeState.ZH_MODE) === ImeState.MODE_NINE
       ? ImeState.MODE_NINE : ImeState.MODE_QWERTY;
   }
@@ -625,5 +628,11 @@ export class ImeState {
 
   public static mode(): string {
     return AppStorage.get<string>(ImeState.MODE) ?? ImeState.MODE_QWERTY;
+  }
+
+  /** 通知所有订阅了 REVISION 的页面重读数据（设置写盘、快照更新、收到另一端的变更通知时调） */
+  public static bumpRevision(): void {
+    const next = (AppStorage.get<number>(ImeState.REVISION) ?? 0) + 1;
+    AppStorage.setOrCreate(ImeState.REVISION, next);
   }
 }

@@ -6,6 +6,7 @@
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { SetFoot, SetGroupTitle, SetSwitchRow } from './SettingsUI';
 import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
@@ -18,6 +19,11 @@ export struct VoicePage {
   /** 模型目录：扩展进程用扩展沙箱 dataDir；主应用进程只按共享状态展示，不直接读写模型文件 */
   private dataDir: string = '';
   private inExtension: boolean = false;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.provider = ImePrefs.voiceProvider();
+  }
 
   aboutToAppear(): void {
     this.inExtension = ImeEngine.extension;

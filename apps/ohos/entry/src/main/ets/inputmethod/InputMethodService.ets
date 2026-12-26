@@ -20,6 +20,7 @@ import { LocalVoiceStateFile } from './model/LocalVoiceState';
 import { Native } from './model/Native';
 import { Palette } from './model/Palette';
 import { KeyFeedback } from './model/KeyFeedback';
+import { ClipboardWatcher } from './model/ClipboardWatcher';
 
 const DOMAIN = 0x0000;
 const TAG = 'QingjianIme';
@@ -30,6 +31,8 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
     ImeSession.init();
     // 设置落盘（dataGroupIds 批下来时与主应用走共享沙箱）
     ImePrefs.init(this.context);
+    // 剪贴板变化通知（只订阅 update，不读系统剪贴板内容）
+    ClipboardWatcher.start();
     // 隐私政策：共享 prefs 可用时以主应用的同意状态为准；不可用时无法判定，不拦截以免键盘不可用
     AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
     // 按键音与振动：音效池只读包内 rawfile，基础体验模式下调用会失败并静默降级
@@ -88,6 +91,7 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
 
   onDestroy(): void {
     // 学习数据落盘：销毁会话带 flush_learning
+    ClipboardWatcher.stop();
     ImeEngine.stop();
     PanelController.onDestroy();
   }

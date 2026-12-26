@@ -67,6 +67,11 @@ export struct SettingsNav {
   @StorageLink(ImeState.FULL_FIT) fullFit: boolean = true;
   @StorageLink(ImeState.KEEP_CHINESE) keepChinese: boolean = true;
   @State physKeys: boolean = false;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.physKeys = ImePrefs.physKeys();
+  }
 
   aboutToAppear(): void {
     // 主应用打开二级页前先把扩展写来的设置快照同步到本端（共享目录只做文件中转）

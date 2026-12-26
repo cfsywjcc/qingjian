@@ -20,6 +20,32 @@ interface ThemeEntry {
 const CANDIDATE_SCALES: string[] = ['小', '标准', '大', '特大'];
 const SCALE_VALUES: number[] = [0.85, 1.0, 1.15, 1.3];
 
+/** 内置主题 id → 中文显示名（引擎清单取不到中文名时兜底，主页「外观」行也用） */
+const THEME_LABELS: string[][] = [
+  ['qingjian', '青简绿'],
+  ['sakura', '樱花'],
+  ['sujian', '素笺'],
+  ['slate', '墨岩'],
+  ['system-blue', '系统蓝'],
+  ['wechat', '微信绿'],
+  ['glass', '玻璃'],
+  ['dafeiyu', '大肥鱼'],
+  ['miku', '初音未来'],
+  ['bocchi', '波奇酱']
+];
+
+/** 主题显示名：给了引擎返回的名字且不是 id 就用它，否则查内置中文名表，最后退回 id */
+export function themeDisplayName(id: string, engineName: string = ''): string {
+  if (engineName.length > 0 && engineName !== id) {
+    return engineName;
+  }
+  const hit = THEME_LABELS.find((item: string[]): boolean => item[0] === id);
+  if (hit !== undefined) {
+    return hit[1];
+  }
+  return engineName.length > 0 ? engineName : id;
+}
+
 /** 深浅色跟随系统，这里只给说明；主题网格每格画 4 行小键帽 */
 @Component
 export struct AppearanceSettingsPage {
@@ -30,8 +56,13 @@ export struct AppearanceSettingsPage {
   @State dark: boolean = false;
   /** Palette 刷新的系统深浅色：系统切换时跟着重画主题缩略图 */
   @StorageProp(ImeState.PAL_DARK) @Watch('onPalDark') palDark: boolean = false;
-  /** 每个主题的当前外观配色（id → palette），画格子用 */
-  private palettes: Record<string, NativePalette> = {};
+  /** 每个主题的当前外观配色（id → palette），画格子用；状态变量才能让深色切换后缩略图跟着刷 */
+  @State palettes: Record<string, NativePalette> = {};
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.reloadPrefs();
+  }
 
   onPalDark(): void {
     if (this.dark === this.palDark) {
@@ -53,8 +84,7 @@ export struct AppearanceSettingsPage {
   }
 
   aboutToAppear(): void {
-    this.theme = ImePrefs.theme();
-    this.candidateScale = ImePrefs.candidateScale();
+    this.reloadPrefs();
     try {
       const ctx = this.getUIContext().getHostContext() as Context;
       this.dark = ctx.resourceManager.getConfigurationSync().colorMode
@@ -64,14 +94,24 @@ export struct AppearanceSettingsPage {
     }
     const raw = ImeEngine.themes();
     if (raw !== null && Array.isArray(raw)) {
-      for (const entry of raw as ThemeEntry[]) {
-        this.themes.push(entry);
+      const list: ThemeEntry[] = raw as ThemeEntry[];
+      if (list.length > 0) {
+        this.themes = list;
       }
     }
     if (this.themes.length === 0) {
       this.themes = [{ id: 'qingjian', name: '青简绿' }];
     }
     this.loadPalettes();
+  }
+
+  /** 只重读会变的偏好（主题 / 候选字号 / 深浅色），主题列表不动 */
+  private reloadPrefs(): void {
+    this.theme = ImePrefs.theme();
+    this.candidateScale = ImePrefs.candidateScale();
+    if (this.themes.length > 0) {
+      this.loadPalettes();
+    }
   }
 
   private palOf(id: string): NativePalette {
@@ -100,62 +140,6 @@ export struct AppearanceSettingsPage {
     return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
   }
 
-  @Builder
-  themeCard(entry: ThemeEntry) {
-    Column({ space: 6 }) {
-      // 缩小的键帽排（底板 + 三行键 + 一条品牌色键）
-      Column({ space: 2 }) {
-        Row({ space: 2 }) {
-          Column().layoutWeight(1).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).key))
-          Column().layoutWeight(1).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).key))
-          Column().width(14).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).brand))
-        }
-        .width('100%')
-        Row({ space: 2 }) {
-          Column().layoutWeight(3).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).key))
-          Column().width(14).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).function_key))
-        }
-        .width('100%')
-        Row({ space: 2 }) {
-          Column().layoutWeight(1).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).key))
-          Column().layoutWeight(1).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).key))
-          Column().width(14).height(6).borderRadius(2)
-            .backgroundColor(this.hex(this.palOf(entry.id).brand))
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(8)
-      .borderRadius(9)
-      .backgroundColor(this.hex(this.palOf(entry.id).board))
-
-      Text(entry.name)
-        .fontSize(13)
-        .fontColor(this.theme === entry.id
-          ? $r('app.color.set_brand') : $r('app.color.set_text'))
-    }
-    .width('100%')
-    .padding(10)
-    .borderRadius(12)
-    .border({
-      width: this.theme === entry.id ? 1.5 : 1,
-      color: this.theme === entry.id
-        ? $r('app.color.set_brand') : $r('app.color.set_line')
-    })
-    .onClick((): void => {
-      this.theme = entry.id;
-      ImePrefs.setTheme(entry.id);
-      ImeSession.applyAppearance();
-    })
-  }
-
   build() {
     Scroll() {
       Column() {
@@ -172,7 +156,58 @@ export struct AppearanceSettingsPage {
         Grid() {
           ForEach(this.themes, (entry: ThemeEntry) => {
             GridItem() {
-              this.themeCard(entry)
+              Column({ space: 6 }) {
+                // 缩小的键帽排（底板 + 三行键 + 一条品牌色键）
+                Column({ space: 2 }) {
+                  Row({ space: 2 }) {
+                    Column().layoutWeight(1).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).key))
+                    Column().layoutWeight(1).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).key))
+                    Column().width(14).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).brand))
+                  }
+                  .width('100%')
+                  Row({ space: 2 }) {
+                    Column().layoutWeight(3).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).key))
+                    Column().width(14).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).function_key))
+                  }
+                  .width('100%')
+                  Row({ space: 2 }) {
+                    Column().layoutWeight(1).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).key))
+                    Column().layoutWeight(1).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).key))
+                    Column().width(14).height(6).borderRadius(2)
+                      .backgroundColor(this.hex(this.palOf(entry.id).brand))
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .padding(8)
+                .borderRadius(9)
+                .backgroundColor(this.hex(this.palOf(entry.id).board))
+
+                Text(themeDisplayName(entry.id, entry.name))
+                  .fontSize(13)
+                  .fontColor(this.theme === entry.id
+                    ? $r('app.color.set_brand') : $r('app.color.set_text'))
+              }
+              .width('100%')
+              .padding(10)
+              .borderRadius(12)
+              .border({
+                width: this.theme === entry.id ? 1.5 : 1,
+                color: this.theme === entry.id
+                  ? $r('app.color.set_brand') : $r('app.color.set_line')
+              })
+              .onClick((): void => {
+                this.theme = entry.id;
+                ImePrefs.setTheme(entry.id);
+                ImeSession.applyAppearance();
+              })
             }
           }, (entry: ThemeEntry) => `th_${entry.id}`)
         }

@@ -6,6 +6,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { SetChip, SetFoot, SetGroup, SetGroupTitle, SetSegment, SetSwitchRow } from './SettingsUI';
 
 const PAGE_PAIRS: string[] = ['[]', ',.', '-='];
@@ -36,8 +37,17 @@ export struct ShortcutSettingsPage {
   @State transSecond: string = 'shift+ctrl';
   @State togglePunct: boolean = false;
   @State tradCombo: string = '';
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
 
   aboutToAppear(): void {
+    this.reload();
+  }
+
+  private onRevision(): void {
+    this.reload();
+  }
+
+  private reload(): void {
     this.pageKeys = ImePrefs.pageKeys();
     this.extraPageKeys = ImePrefs.extraPageKeys();
     this.highlightKeys = ImePrefs.highlightKeys();

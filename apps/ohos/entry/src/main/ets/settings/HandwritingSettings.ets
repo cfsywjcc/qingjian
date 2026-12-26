@@ -4,13 +4,19 @@
  * 所以这一页没有下载 / 删除交互——随包分发是规划时定下的（原案的按需下载流程不要了）。
  */
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
 
 @Component
 export struct HandwritingSettingsPage {
   @State grid: boolean = true;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
 
   aboutToAppear(): void {
+    this.grid = ImePrefs.handwriteGrid();
+  }
+
+  private onRevision(): void {
     this.grid = ImePrefs.handwriteGrid();
   }
 

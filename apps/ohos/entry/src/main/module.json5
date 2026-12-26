@@ -96,7 +96,6 @@
         // 没批下来时 getPreferencesSync / getGroupDir 会失败，代码里都退回本沙箱
         "dataGroupIds": [
           "group.1516753898738609178",
-          "qingjian" // ohos 自定义签名用；运行时探测实际被授权的那一个
         ],
         "metadata": [
           {

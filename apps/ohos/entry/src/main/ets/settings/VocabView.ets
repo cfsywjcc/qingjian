@@ -8,6 +8,7 @@ import { Context } from '@kit.AbilityKit';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import {
   TransferAssetJson,
@@ -71,6 +72,11 @@ export struct VocabView {
   private baseAt: number = -1;
   /** 快照里的全部生词（默认查询结果），搜索 / 筛选 / 等级都在本地基于它筛 */
   private baseVocab: VocabPage | null = null;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.syncLocal();
+  }
 
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext() as Context;

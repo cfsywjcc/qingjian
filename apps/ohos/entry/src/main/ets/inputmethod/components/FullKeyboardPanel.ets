@@ -708,7 +708,12 @@ export struct FullKeyboardPanel {
       return true;
     }
     if (key === KeyCode.KEYCODE_V) {
-      PanelController.sendExtendAction(inputMethodEngine.ExtendAction.PASTE);
+      // 不再发 PASTE 扩展操作：它由输入框应用读剪贴板（需要 READ_PASTEBOARD，普通应用拿不到）。
+      // 改走输入法自己的安全粘贴：能读系统剪贴板就贴当前内容，读不到退回剪贴板历史最近一条
+      if (ImeState.hasComposition()) {
+        ImeSession.reinput();
+      }
+      ImeSession.safePaste();
       return true;
     }
     return false;
@@ -921,7 +926,7 @@ export struct FullKeyboardPanel {
           const lower = ch.toLowerCase();
           ImeSession.inputPhysicalChar(lower, ch !== lower);
         } else if (ch >= '0' && ch <= '9') {
-          ImeSession.inputChar(ch, true);
+          ImeSession.inputDigit(ch);
         } else {
           ImeSession.inputPunct(ch);
         }

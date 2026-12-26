@@ -41,8 +41,19 @@ interface DictPageLike {
 }
 
 export class ImeTransfer {
+  /** 状态快照更新事件名：扩展写完 ime-to-main.json 就广播，主应用收到即刷新界面（不用等切页） */
+  public static readonly STATE_EVENT: string = 'qingjian.state_changed';
   /** 最近一次消费的请求序号（写进状态快照给主应用看） */
   private static lastSeq: number = 0;
+
+  private static notifyStateChanged(): void {
+    try {
+      commonEventManager.publish(ImeTransfer.STATE_EVENT, (): void => {
+      });
+    } catch (err) {
+      // 广播失败时主应用还有定时读文件兜底
+    }
+  }
 
   /** 恢复完成后的回调（扩展里由 ImeSession 挂上，重新同步引擎/外观） */
   public static onRestored: (() => void) | undefined = undefined;
@@ -122,8 +133,15 @@ export class ImeTransfer {
     if (pending !== null && pending.settings !== undefined && pending.seq > state.seq) {
       return false;
     }
-    ImePrefs.applySnapshot(state.settings);
-    return true;
+    // 快照每次输入结束都会重写，设置没变就别整份回写 prefs（避免反复落盘与惊动界面）
+    try {
+      if (JSON.stringify(ImePrefs.snapshot()) === JSON.stringify(state.settings)) {
+        return false;
+      }
+    } catch (err) {
+      // 比对失败按有变化处理
+    }
+    return ImePrefs.applySnapshot(state.settings);
   }
 
   /** 主应用：当前设置快照合并进 outbox（保留还没消费的命令） */
@@ -133,9 +151,13 @@ export class ImeTransfer {
       return;
     }
     const existing = ImeTransfer.readRequest();
+    const state = ImeTransfer.readState();
     const now = Date.now();
+    // seq 必须严格递增（同一毫秒连改两次也不能撞号），hydrate 靠它判断本地改动是否已被扩展消费
+    const seq = Math.max(now, (existing === null ? 0 : existing.seq) + 1,
+      (state === null ? 0 : state.seq) + 1);
     const request: TransferRequestJson = {
-      seq: now,
+      seq: seq,
       at: now,
       settings: ImePrefs.snapshot()
     };
@@ -164,8 +186,10 @@ export class ImeTransfer {
       ? existing.commands : [];
     commands.push(cmd);
     const now = Date.now();
+    const state = ImeTransfer.readState();
     const request: TransferRequestJson = {
-      seq: now,
+      seq: Math.max(now, (existing === null ? 0 : existing.seq) + 1,
+        (state === null ? 0 : state.seq) + 1),
       at: now,
       commands: commands
     };
@@ -247,6 +271,7 @@ export class ImeTransfer {
     const prev = ImeTransfer.readState();
     const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, vocabPage, vocabKey);
     ImeTransfer.writeText(ImeShare.inboxPath(), JSON.stringify(state));
+    ImeTransfer.notifyStateChanged();
     // 确认后删除 outbox；期间如果主应用又写了新请求（seq 变了）就留着下次消费
     const again = ImeTransfer.readRequest();
     if (again === null || again.seq === request.seq) {
@@ -269,6 +294,7 @@ export class ImeTransfer {
     const prev = ImeTransfer.readState();
     const state = ImeTransfer.buildState(prev, message, lastCommand, lastResult, exportInfo, undefined, undefined);
     ImeTransfer.writeText(path, JSON.stringify(state));
+    ImeTransfer.notifyStateChanged();
   }
 
   /** 扩展：开始备份（异步），先写一条进行中状态，完成后更新状态快照 */
@@ -325,6 +351,7 @@ export class ImeTransfer {
     const state = ImeTransfer.buildState(prev, info.message, 'backup', info.message, undefined, undefined, undefined);
     state.backup = info;
     ImeTransfer.writeText(path, JSON.stringify(state));
+    ImeTransfer.notifyStateChanged();
   }
 
   private static writeRestoreInfo(info: TransferRestoreJson): void {
@@ -336,6 +363,7 @@ export class ImeTransfer {
     const state = ImeTransfer.buildState(prev, info.message, 'restore', info.message, undefined, undefined, undefined);
     state.restore = info;
     ImeTransfer.writeText(path, JSON.stringify(state));
+    ImeTransfer.notifyStateChanged();
   }
 
   /** 解析 learning_files 出口（{name,path} 数组，兼容 [[name,path]]） */

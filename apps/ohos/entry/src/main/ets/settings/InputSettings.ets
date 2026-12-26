@@ -8,6 +8,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { SetChip, SetFoot, SetGroup, SetGroupTitle, SetSwitchRow } from './SettingsUI';
 
 /** 一个双拼方案：key 是 Core 的 `ShuangpinScheme::key`，label 是界面名 */
@@ -60,8 +61,18 @@ export struct InputSettingsPage {
   @State spRaw: boolean = false;
   @State wubiMixed: boolean = true;
   @State tradVariant: string = 'taiwan';
+  /** 设置 / 快照修订号：本页开着时另一端改了设置也立刻重读 */
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
 
   aboutToAppear(): void {
+    this.reload();
+  }
+
+  private onRevision(): void {
+    this.reload();
+  }
+
+  private reload(): void {
     this.scheme = ImePrefs.scheme();
     this.fuzzy = ImePrefs.fuzzyRules();
     this.correction = ImePrefs.optionFlag('spellingCorrection', true);

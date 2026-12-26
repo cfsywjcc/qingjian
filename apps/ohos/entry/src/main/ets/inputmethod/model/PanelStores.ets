@@ -41,8 +41,9 @@ export class ClipboardStore {
     AppStorage.setOrCreate<ClipItem[]>(ImeState.CLIPS, clips);
   }
 
-  /** 系统剪贴板新复制了一段：并进历史（同文置顶）；内核没装好时退回内存列表 */
-  public static add(text: string): void {
+  /** 系统剪贴板新复制了一段：并进历史（同文置顶）；内核没装好时退回内存列表。
+   *  返回 true 表示已经落进历史（内核写盘成功或内存兜底记录）。 */
+  public static add(text: string): boolean {
     const request: ClipRequestJson = { op: 'add', text: text };
     const raw = ImeEngine.clipboard(request, ImePrefs.clipboardLimit());
     if (raw === null) {
@@ -53,9 +54,10 @@ export class ClipboardStore {
       }
       list.unshift(new ClipItem(text, Date.now()));
       AppStorage.setOrCreate<ClipItem[]>(ImeState.CLIPS, list.slice(0, ImePrefs.clipboardLimit()));
-      return;
+      return true;
     }
     ClipboardStore.reload();
+    return true;
   }
 
   public static remove(index: number): void {

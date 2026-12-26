@@ -24,8 +24,17 @@ export struct KeyboardSettingsPage {
   @State keycapScale: number = 1;
   @State popup: boolean = true;
   @State physKeys: boolean = false;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
 
   aboutToAppear(): void {
+    this.reload();
+  }
+
+  private onRevision(): void {
+    this.reload();
+  }
+
+  private reload(): void {
     const scale = ImePrefs.keyboardScale();
     let best = 0;
     for (let i = 0; i < HEIGHTS.length; i++) {

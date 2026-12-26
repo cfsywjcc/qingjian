@@ -6,6 +6,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { ClipRequestJson, TransferCommandJson } from '../inputmethod/model/SettingsJson';
 import { SetChip, SetFoot, SetGroup, SetGroupTitle, SetRow } from './SettingsUI';
@@ -21,6 +22,12 @@ export struct ClipboardSettingsPage {
   @State limits: number[] = [100, 500, 1000, 5000];
   @State count: number = 0;
   @State toast: string = '';
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.limit = ImePrefs.clipboardLimit();
+    this.reloadCount();
+  }
 
   aboutToAppear(): void {
     if (!ImeEngine.extension) {

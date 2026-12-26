@@ -25,6 +25,7 @@ import { ImeShare } from './ImeShare';
 import { ImeDataSync } from './ImeDataSync';
 import { ImeTransfer } from './ImeTransfer';
 import { Recorder } from './Recorder';
+import { ClipboardWatcher } from './ClipboardWatcher';
 
 export class ImeSession {
   /** 九宫格方案在引擎里的开关缓存：null 是未知（进程启动 / 会话复位后），强制下发一次；
@@ -149,34 +150,68 @@ export class ImeSession {
         events: [ImeSession.SETTINGS_EVENT]
       });
       commonEventManager.subscribe(subscriber, (): void => {
-        // 主应用里点了「同意并继续」等改动：先刷新隐私同意状态，再按组字状态决定是否全量同步
         if (ImeEngine.extension) {
+          // 扩展进程：重读共享 prefs，组字中先不同步引擎（等这轮输入结束）
           ImePrefs.reload();
           AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
+          if (ImeState.hasComposition()) {
+            return;
+          }
+          // 扩展进程先消费共享目录里的设置补丁/命令，再重读 prefs 并全量同步
+          const consumed = ImeDataSync.consumePending();
+          ImeSession.syncEngine();
+          // 扩展自己改的设置（键盘面板里的设置页）立刻写一份新状态快照给主应用，
+          // 否则主应用 refresh 时拿到的仍是旧快照（未共享 prefs 时会被旧值盖回去）
+          if (!consumed) {
+            ImeDataSync.publishState();
+          }
+          // 让键盘面板里正开着的设置页 / 主应用里的设置页与首页都重读
+          ImeState.bumpRevision();
+        } else {
+          // 主应用进程没有引擎：重读共享 prefs 并同步 AppStorage
+          ImeSession.syncEngine();
         }
-        // 组字中不全量同步（syncEngine 的方案切换会清组字），等这轮输入结束
-        if (ImeState.hasComposition()) {
-          return;
-        }
-        // 扩展进程先消费共享目录里的设置补丁/命令，再重读 prefs 并全量同步
-        if (ImeEngine.extension) {
-          ImeDataSync.consumePending();
-        }
-        // 重读 prefs 并全量同步（方案 / 外观 / 语音 / 面板高度），幂等
-        ImeSession.syncEngine();
       });
     } catch (err) {
       // 订阅失败降级为老行为：另一端等下一次 inputStart 才读到
+    }
+    // 扩展写完状态快照（ime-to-main.json）会广播 STATE_EVENT：主应用收到后立刻让页面重读，
+    // 不用等切页或重新进前台（主应用里还有定时读文件兜底，见 SettingsHome）
+    try {
+      const stateSubscriber = commonEventManager.createSubscriberSync({
+        events: [ImeTransfer.STATE_EVENT]
+      });
+      commonEventManager.subscribe(stateSubscriber, (): void => {
+        if (ImeEngine.extension) {
+          return;
+        }
+        // 扩展写来新快照：先把它带来的设置同步进本端（有未消费的本地改动时会自动跳过），
+        // 再通知各页面重读；不要把 hydrate 放到每次页面 refresh 里（本地刚改的值会被旧快照盖回）
+        if (ImeTransfer.hydrateSettings()) {
+          ImePrefs.loadIntoStorage();
+          Palette.refresh();
+        }
+        ImeState.bumpRevision();
+      });
+    } catch (err) {
+      // 订阅失败由主应用定时对比快照时间兜底
     }
   }
 
   /** 引擎装好（或换输入框）后同步一次方案与外观 */
   public static syncEngine(): void {
-    // 扩展里每次唤起都重读 prefs：主应用可能刚同意隐私政策（广播丢失时也靠这里补上）
-    if (ImeEngine.extension) {
+    if (!ImeEngine.extension) {
+      // 主应用进程没有引擎：设置广播说明另一端（或本端）刚写盘，重读共享 prefs 并把新值
+      // 灌回 AppStorage 再通知界面；这里不 hydrate 快照，快照可能还没跟上刚落盘的设置
       ImePrefs.reload();
-      AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
+      ImePrefs.loadIntoStorage();
+      Palette.refresh();
+      ImeState.bumpRevision();
+      return;
     }
+    // 扩展里每次唤起都重读 prefs：主应用可能刚同意隐私政策（广播丢失时也靠这里补上）
+    ImePrefs.reload();
+    AppStorage.setOrCreate(ImeState.PRIVACY_OK, !ImePrefs.shared || ImePrefs.privacyAgreed());
     if (!ImeEngine.ready()) {
       return;
     }
@@ -450,6 +485,76 @@ export class ImeSession {
       return;
     }
     ImeSession.applyFrame(frame);
+  }
+
+  /**
+   * 全键盘 / 物理键盘数字键（1–9 选词、0 与无组句直出数字）——注入按键与本地兜底共用。
+   * - 注音中文态、算式 / 码点模式：数字是注音符号 / 算式内容，进引擎；
+   * - 组句中（或桌面候选窗有候选）且 1–9 对应当前页确有候选：选第 N 个（未越界才选）；
+   * - 其余组句中（候选不足、数字 0、已在英文直输段）：接进组句（如 gpt6 / foo1）；
+   * - 没在组句：原样上屏数字，并告知内核上一个直通字符是数字（`3.` 的句点保持半角）。
+   */
+  public static inputDigit(digit: string): void {
+    if (digit.length !== 1 || digit < '0' || digit > '9') {
+      return;
+    }
+    ImeSession.exitNotice();
+    if (FloatingEditorModel.lettersOnly() || ImeSession.directInput) {
+      ImeSession.commit(digit);
+      return;
+    }
+    const chinese = AppStorage.get<boolean>(ImeState.CHINESE) ?? true;
+    const scheme = AppStorage.get<string>(ImeState.SCHEME) ?? 'pinyin26';
+    // 大千注音：数字键是注音符号 / 声调（1 ㄅ、6 ˊ …），无论是否在组句都进引擎
+    if (chinese && scheme === 'zhuyin') {
+      ImeSession.inputChar(digit, true);
+      return;
+    }
+    const composing = ImeState.hasComposition();
+    // 算式 / 码点模式：数字交进缓冲区，不当选词键
+    if (composing && ImeState.expression()) {
+      ImeSession.inputChar(digit, true);
+      return;
+    }
+    const desktop = (AppStorage.get<boolean>(ImeState.PHYS_KB) ?? false)
+      && !(AppStorage.get<boolean>(ImeState.SOFT_KB_FORCED) ?? false);
+    const candidates = ImeState.candidates();
+    const digitValue = digit.charCodeAt(0) - 48;
+    const preedit = AppStorage.get<string>(ImeState.PREEDIT) ?? '';
+    // 已进入直输段（拼音后接了越界数字 / 英文单词里已有数字）：后面的数字继续接在组句里，不再当选词键
+    let raw = false;
+    for (let i = 0; i < preedit.length; i++) {
+      const c = preedit.charCodeAt(i);
+      if (c >= 48 && c <= 57) {
+        raw = true;
+        break;
+      }
+    }
+    const hasList = composing || (desktop && candidates.length > 0);
+    if (digitValue >= 1 && hasList && !raw) {
+      let index = digitValue - 1;
+      if (desktop) {
+        index += (AppStorage.get<number>(ImeState.DESKTOP_PAGE) ?? 0) * 9;
+      }
+      if (index < candidates.length) {
+        ImeSession.selectCandidate(index);
+        return;
+      }
+    }
+    if (composing) {
+      // 候选不足这一格（gpt6）或按了 0：数字作为内容接进组句，由内核成为直输段 / 英文单词的一部分
+      ImeSession.inputChar(digit, true);
+      return;
+    }
+    // 没在组句：直接上屏数字；过一遍 punctuate 让内核记下刚才直通的是数字（后续句点半角）
+    let out = digit;
+    if (ImeEngine.ready()) {
+      const converted = ImeEngine.punctuate(digit.charCodeAt(0));
+      if (converted !== null && converted.length > 0) {
+        out = converted;
+      }
+    }
+    ImeSession.commit(out);
   }
 
   /**
@@ -1186,11 +1291,10 @@ export class ImeSession {
     ImeSession.setMode(ImeState.MODE_EMOJI);
   }
 
-  /** 打开剪贴板并读一次系统剪贴板（历史落盘见 ClipboardStore） */
+  /** 打开剪贴板并重读历史（复制 / 剪切由 ClipboardWatcher 在输入框里实时记，不在这里读系统剪贴板） */
   public static openClipboard(tab: number): void {
     AppStorage.setOrCreate(ImeState.CLIP_TAB, tab);
     ImeSession.setMode(ImeState.MODE_CLIPBOARD);
-    ImeSession.syncPasteboard();
     if (tab === 0) {
       ClipboardStore.reload();
     } else {
@@ -1651,25 +1755,6 @@ export class ImeSession {
 
   // ---------- 剪贴板（历史落盘见 ClipboardStore，M4 接） ----------
 
-  /** 读系统剪贴板并并入列表（去重，最多 1000 条） */
-  public static syncPasteboard(): void {
-    try {
-      pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
-        try {
-          const text = data.getPrimaryText();
-          if (text !== undefined && text.length > 0) {
-            ImeSession.addClip(text);
-          }
-        } catch (err) {
-          // 取不到文本就当剪贴板为空
-        }
-      }).catch((): void => {
-      });
-    } catch (err) {
-      // 没有权限或设备不支持时保留本地列表
-    }
-  }
-
   /**
    * 工具栏「安全粘贴」：PasteButton 授权成功后才走到这里，读系统剪贴板入历史并上屏。
    * 空剪贴板或读取失败退回历史里最近一条（同简单输入法工具栏）。
@@ -1711,6 +1796,7 @@ export class ImeSession {
 
   /** 加入一条剪贴板记录（同文置顶；落盘在 ClipboardStore） */
   public static addClip(text: string): void {
+    ClipboardWatcher.noteOwnAdd(text);
     ClipboardStore.add(text);
   }
 
@@ -1725,6 +1811,8 @@ export class ImeSession {
 
   /** 整条写回系统剪贴板（复制按钮） */
   public static copyToPasteboard(text: string): void {
+    // 自己写剪贴板会触发系统 update 通知：别把这次当成用户复制又记一条
+    ClipboardWatcher.suppressOwnWrite();
     try {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
       pasteboard.getSystemPasteboard().setData(data).catch((): void => {
@@ -1806,6 +1894,11 @@ export class ImeSession {
       PanelController.insertText(frame.commit);
     }
     ImeState.applyFrame(frame);
+    // 上屏后防抖刷新给主应用的状态快照：首页 / 输入统计用键盘时不用切页也能看到新数字
+    if (frame.commit.length > 0 && ImeEngine.extension && !ImeSession.desktopRevealMuted
+      && !FloatingEditorModel.active()) {
+      ImeDataSync.publishStateSoon();
+    }
     ImeSession.completing = frame.preedit.length === 0 && frame.candidates.length > 0;
     if (ImeSession.desktopView()) {
       // 桌面形态（M7.2）：候选窗浮层刷位图、面板贴新尺寸；候选条位图不用

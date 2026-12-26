@@ -19,6 +19,7 @@ import { SettingsNav } from '../settings/SettingsNav';
 import { SettingsBack } from '../settings/SettingsUI';
 import { VocabView } from '../settings/VocabView';
 import { PrivacyPolicyView } from '../settings/PrivacyPage';
+import { themeDisplayName } from '../settings/AppearanceSettings';
 import { SetGroup, SetGroupTitle } from '../settings/SettingsUI';
 
 /** 记录是否已经用系统授权框申请过麦克风权限：之后每次点击改用设置弹窗，保证每次都能弹出授权界面 */
@@ -81,18 +82,6 @@ interface StatsDetailHomeJson {
   keys_per_hanzi: number | null;
 }
 
-class SettingsRow {
-  public page: string;
-  public title: string;
-  public value: string;
-
-  constructor(page: string, title: string, value: string) {
-    this.page = page;
-    this.title = title;
-    this.value = value;
-  }
-}
-
 @Entry
 @Component
 struct SettingsHome {
@@ -124,7 +113,6 @@ struct SettingsHome {
   @State dictCount: string = '';
   @State langName: string = '英语';
   @State langCode: string = 'en';
-  @State voiceState: string = '未配置';
   @State clipboardState: string = '最多 1000 条';
   @State version: string = '1.0.0';
   /** 当前输入法状态（系统 inputMethod 查询结果） */
@@ -137,9 +125,16 @@ struct SettingsHome {
   @State showLangPicker: boolean = false;
   /** 是否已同意隐私政策（首次启动先看政策，同意后才进主界面） */
   @State privacyAgreed: boolean = false;
+  /** 设置 / 状态快照修订号：任一端改了设置或扩展写出新快照就 +1，页面立即重读 */
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
   /** 请求扩展刷新快照后的轮询计时器 */
   private snapshotTimer: number = -1;
   private snapshotBase: number = -1;
+  /** 主应用在前台时轮询快照文件的定时器（跨进程广播丢了的兜底） */
+  private stateWatchTimer: number = -1;
+  private lastStateAt: number = -1;
+  /** refresh 重入保护（hydrate 可能触发 REVISION 回调） */
+  private refreshing: boolean = false;
 
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext() as Context;
@@ -160,11 +155,43 @@ struct SettingsHome {
     // 共享目录只做文件中转：先读扩展写来的状态快照（设置/统计/生词本/词库）
     ImeTransfer.hydrateSettings();
     this.refresh();
+    this.startStateWatcher();
     // 共享目录探测是异步的：冷启动时首帧可能还没拿到目录，探测结束后补读一次并请求扩展刷新
     void ImeShare.init(ctx).then((): void => {
       this.refresh();
       this.requestSnapshotRefresh();
     });
+  }
+
+  /** 前台时对比快照文件时间戳：扩展写完新快照没收到广播也能在 1.5s 内刷新界面 */
+  private startStateWatcher(): void {
+    if (this.stateWatchTimer !== -1 || ImeEngine.extension) {
+      return;
+    }
+    this.lastStateAt = this.stateAt();
+    this.stateWatchTimer = setInterval((): void => {
+      if (!this.privacyAgreed) {
+        return;
+      }
+      const at = this.stateAt();
+      if (at !== this.lastStateAt) {
+        this.lastStateAt = at;
+        ImeState.bumpRevision();
+      }
+    }, 1500);
+  }
+
+  private stateAt(): number {
+    const state = ImeTransfer.readState();
+    return state === null ? 0 : state.at;
+  }
+
+  /** 修订号变了：重新读设置与快照（子页面各自也订阅同一个键重读自己的数据） */
+  private onRevision(): void {
+    if (!this.privacyAgreed || this.refreshing) {
+      return;
+    }
+    this.refresh();
   }
 
   /** 点「同意并继续」：记录同意并进入主界面 */
@@ -204,6 +231,7 @@ struct SettingsHome {
     if (!this.privacyAgreed) {
       return;
     }
+    this.lastStateAt = this.stateAt();
     this.refresh();
     this.requestSnapshotRefresh();
   }
@@ -212,6 +240,10 @@ struct SettingsHome {
     if (this.snapshotTimer !== -1) {
       clearTimeout(this.snapshotTimer);
       this.snapshotTimer = -1;
+    }
+    if (this.stateWatchTimer !== -1) {
+      clearInterval(this.stateWatchTimer);
+      this.stateWatchTimer = -1;
     }
   }
 
@@ -287,7 +319,9 @@ struct SettingsHome {
     }
     const state = ImeTransfer.readState();
     if (state !== null && state.at > this.snapshotBase) {
-      this.refresh();
+      this.lastStateAt = state.at;
+      // 统一走修订号：首页刷新 + 当前二级页（输入统计 / 设置页）各自重读
+      ImeState.bumpRevision();
       return;
     }
     if (attempt >= 8) {
@@ -307,7 +341,21 @@ struct SettingsHome {
 
   /** 首页与主页各行的数字（进页面时读一次；数据来自扩展写出的状态快照） */
   private refresh(): void {
-    ImeTransfer.hydrateSettings();
+    if (this.refreshing) {
+      return;
+    }
+    this.refreshing = true;
+    try {
+      this.doRefresh();
+      this.lastStateAt = this.stateAt();
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  private doRefresh(): void {
+    // 快照的设置在收到 START/STATE_EVENT 时已经 hydrate 过；这里不能再拉一次旧快照，
+    // 否则刚在本端改完的设置会被尚未更新的快照覆盖回去（表现为切页/tab 才刷新）
     const state = ImeTransfer.readState();
     this.langCode = ImePrefs.learningLanguage();
     this.langName = this.langLabel(this.langCode);
@@ -393,8 +441,7 @@ struct SettingsHome {
       : scheme === 'wubi86' ? '五笔 86' : scheme === 'zhuyin' ? '注音大千'
         : scheme === 'japanese' ? '日语罗马音' : '拼音 26 键';
     this.kbHeight = `${Math.round(ImePrefs.keyboardScale() * 100)}%`;
-    this.themeName = ImePrefs.theme() === 'qingjian' ? '青简绿' : ImePrefs.theme();
-    this.voiceState = ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady() ? '本地离线' : '未配置';
+    this.themeName = themeDisplayName(ImePrefs.theme());
     let clip = `最多 ${ImePrefs.clipboardLimit()} 条`;
     if (state !== null && state.clipboardCount !== undefined) {
       clip += ` · 已存 ${state.clipboardCount} 条`;
@@ -820,37 +867,6 @@ struct SettingsHome {
     SetGroupTitle({ label: text })
   }
 
-  @Builder
-  navRow(row: SettingsRow, index: number, total: number) {
-    Row() {
-      Text(row.title)
-        .fontSize(16)
-        .fontColor($r('app.color.set_text'))
-      Blank()
-      Text(row.value)
-        .fontSize(15)
-        .fontColor($r('app.color.set_sub'))
-      Text('›')
-        .fontSize(18)
-        .fontColor($r('app.color.set_faint'))
-        .margin({ left: 6 })
-    }
-    .width('100%')
-    .height(48)
-    .padding({ left: 14, right: 14 })
-    .border({
-      width: { bottom: index === total - 1 ? 0 : 0.5 },
-      color: $r('app.color.set_line')
-    })
-    .onClick((): void => {
-      if (row.page === 'lang') {
-        this.showLangPicker = true;
-      } else {
-        this.openSub(row.page);
-      }
-    })
-  }
-
   /** 推开一个二级页（学习语言在主页面弹单选，不进二级页）；栈随二级页重置，系统返回键弹同一份 */
   private openSub(page: string): void {
     this.subPage = page;
@@ -1019,30 +1035,86 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '打字' })
         SetGroup() {
-          this.navRow(new SettingsRow('input', '输入', this.schemeName), 0, 7)
-          this.navRow(new SettingsRow('keyboard', '键盘', this.kbHeight), 1, 7)
-          this.navRow(new SettingsRow('shortcut', '快捷键', ''), 2, 7)
-          this.navRow(new SettingsRow('appearance', '外观', this.themeName), 3, 7)
-          this.navRow(new SettingsRow('dict', '词库', this.dictCount), 4, 7)
-          this.navRow(new SettingsRow('handwrite', '手写', ''), 5, 7)
-          this.navRow(new SettingsRow('voice', '语音识别', this.voiceState), 6, 7)
+          HomeSettingsRow({
+            title: '输入', value: this.schemeName, divided: true,
+            onPick: (): void => {
+              this.openSub('input');
+            }
+          })
+          HomeSettingsRow({
+            title: '键盘', value: this.kbHeight, divided: true,
+            onPick: (): void => {
+              this.openSub('keyboard');
+            }
+          })
+          HomeSettingsRow({
+            title: '快捷键', value: '', divided: true,
+            onPick: (): void => {
+              this.openSub('shortcut');
+            }
+          })
+          HomeSettingsRow({
+            title: '外观', value: this.themeName, divided: true,
+            onPick: (): void => {
+              this.openSub('appearance');
+            }
+          })
+          HomeSettingsRow({
+            title: '词库', value: this.dictCount, divided: true,
+            onPick: (): void => {
+              this.openSub('dict');
+            }
+          })
+          HomeSettingsRow({
+            title: '手写', value: '', divided: true,
+            onPick: (): void => {
+              this.openSub('handwrite');
+            }
+          })
+          // 语音识别：主应用读不到扩展里的模型就绪状态，行尾不再显示「未配置」
+          HomeSettingsRow({
+            title: '语音识别', value: '', divided: false,
+            onPick: (): void => {
+              this.openSub('voice');
+            }
+          })
         }
 
         SetGroupTitle({ label: '学语言' })
         SetGroup() {
-          this.navRow(new SettingsRow('lang', '学习语言', this.langName), 0, 1)
+          HomeSettingsRow({
+            title: '学习语言', value: this.langName, divided: false,
+            onPick: (): void => {
+              this.showLangPicker = true;
+            }
+          })
         }
         SetGroupTitle({ label: ' ' })
 
         SetGroupTitle({ label: '剪贴板' })
         SetGroup() {
-          this.navRow(new SettingsRow('clipboard', '剪贴板', this.clipboardState), 0, 1)
+          HomeSettingsRow({
+            title: '剪贴板', value: this.clipboardState, divided: false,
+            onPick: (): void => {
+              this.openSub('clipboard');
+            }
+          })
         }
 
         SetGroupTitle({ label: '其他' })
         SetGroup() {
-          this.navRow(new SettingsRow('data', '数据', ''), 0, 2)
-          this.navRow(new SettingsRow('about', '关于', this.version), 1, 2)
+          HomeSettingsRow({
+            title: '数据', value: '', divided: true,
+            onPick: (): void => {
+              this.openSub('data');
+            }
+          })
+          HomeSettingsRow({
+            title: '关于', value: this.version, divided: false,
+            onPick: (): void => {
+              this.openSub('about');
+            }
+          })
         }
 
         Column().height(20)
@@ -1188,6 +1260,42 @@ struct SettingsHome {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.set_bg'))
+  }
+}
+
+/** 设置主页的一行：值用 @Prop，本端状态变化时随父组件重建刷新（@Builder 按值传参不会刷新） */
+@Component
+struct HomeSettingsRow {
+  title: string = '';
+  @Prop value: string = '';
+  divided: boolean = true;
+  onPick: () => void = (): void => {
+  };
+
+  build() {
+    Row() {
+      Text(this.title)
+        .fontSize(16)
+        .fontColor($r('app.color.set_text'))
+      Blank()
+      Text(this.value)
+        .fontSize(15)
+        .fontColor($r('app.color.set_sub'))
+      Text('›')
+        .fontSize(18)
+        .fontColor($r('app.color.set_faint'))
+        .margin({ left: 6 })
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 14, right: 14 })
+    .border({
+      width: { bottom: this.divided ? 0.5 : 0 },
+      color: $r('app.color.set_line')
+    })
+    .onClick((): void => {
+      this.onPick();
+    })
   }
 }
 

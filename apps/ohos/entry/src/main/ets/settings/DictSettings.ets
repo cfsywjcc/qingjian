@@ -9,6 +9,7 @@ import { Context } from '@kit.AbilityKit';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeSession } from '../inputmethod/model/ImeSession';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import { DictRequestJson, TransferCommandJson } from '../inputmethod/model/SettingsJson';
@@ -39,6 +40,13 @@ export struct DictSettingsPage {
   @State disabledDicts: string[] = [];
   @State toast: string = '';
   private context: Context | undefined = undefined;
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
+
+  private onRevision(): void {
+    this.enabledDomains = ImePrefs.domains();
+    this.disabledDicts = ImePrefs.disabledDictionaries();
+    this.reload();
+  }
 
   aboutToAppear(): void {
     this.context = this.getUIContext().getHostContext() as Context;

@@ -10,6 +10,7 @@ import { Context } from '@kit.AbilityKit';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImePrefs } from '../inputmethod/model/ImePrefs';
 import { ImeShare } from '../inputmethod/model/ImeShare';
+import { ImeState } from '../inputmethod/model/ImeState';
 import { ImeTransfer } from '../inputmethod/model/ImeTransfer';
 import {
   TransferBackupJson,
@@ -110,9 +111,15 @@ export struct StatsSettingsPage {
   @State vocabOff: boolean = false;
   @State vocabSummary: string = '';
   @State vocabLevels: StatsLevelJson[] = [];
+  /** 快照 / 设置一变就重读，不靠切页重建 */
+  @StorageProp(ImeState.REVISION) @Watch('onRevision') revision: number = 0;
   private detail: StatsDetailJson | null = null;
   private refreshTimer: number = -1;
   private refreshBase: number = -1;
+
+  private onRevision(): void {
+    this.load(this.period);
+  }
 
   aboutToAppear(): void {
     if (!ImeEngine.extension) {
@@ -155,7 +162,7 @@ export struct StatsSettingsPage {
     }
     const state = ImeTransfer.readState();
     if (state !== null && state.at > this.refreshBase) {
-      this.load(this.period);
+      ImeState.bumpRevision();
       return;
     }
     if (attempt >= 8) {
@@ -292,36 +299,6 @@ export struct StatsSettingsPage {
     return value === null ? '—' : `${Math.round(value * 100)}%`;
   }
 
-  private levelWidth(value: number, total: number): string {
-    if (total <= 0) {
-      return '0%';
-    }
-    const pct = Math.min(100, Math.max(0, value * 100 / total));
-    return `${pct}%`;
-  }
-
-  @Builder
-  bigStat(value: string, label: string, sub: string) {
-    Column() {
-      Text(value)
-        .fontSize(40)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.set_text'))
-      Row({ space: 6 }) {
-        Text(label)
-          .fontSize(15)
-          .fontColor($r('app.color.set_sub'))
-        Text(sub)
-          .fontSize(13)
-          .fontColor($r('app.color.set_sub'))
-      }
-      .margin({ top: 2 })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Center)
-    .padding({ top: 6, bottom: 6 })
-  }
-
   build() {
     Scroll() {
       Column() {
@@ -336,7 +313,11 @@ export struct StatsSettingsPage {
         Column() {
           SetGroup() {
             Column({ space: 8 }) {
-              this.bigStat(this.formatCount(this.total), '字', `· 英文 ${this.formatCount(this.words)} 词`)
+              StatsBigValue({
+                value: this.formatCount(this.total),
+                label: '字',
+                sub: `· 英文 ${this.formatCount(this.words)} 词`
+              })
               // 柱状图
               Row({ space: 2 }) {
                 ForEach(this.bars, (h: number, index: number) => {
@@ -378,13 +359,13 @@ export struct StatsSettingsPage {
         SetGroup() {
           Column() {
             Row() {
-              this.qualityCell(this.speedLabel, this.speed)
-              this.qualityCell('首选率', this.firstRate)
+              StatsQualityCell({ label: this.speedLabel, value: this.speed })
+              StatsQualityCell({ label: '首选率', value: this.firstRate })
             }
             .width('100%')
             Row() {
-              this.qualityCell('一次打对', this.onceRate)
-              this.qualityCell('平均码长', this.codeLen)
+              StatsQualityCell({ label: '一次打对', value: this.onceRate })
+              StatsQualityCell({ label: '平均码长', value: this.codeLen })
             }
             .width('100%')
           }
@@ -396,11 +377,11 @@ export struct StatsSettingsPage {
         SetGroupTitle({ label: '其他数字' })
         SetGroup() {
           Column() {
-            this.valueRow('最多的一天', this.best)
+            StatsValueRow({ label: '最多的一天', value: this.best })
             Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
-            this.valueRow('有输入的天数', this.activeDays)
+            StatsValueRow({ label: '有输入的天数', value: this.activeDays })
             Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
-            this.valueRow('有输入的日子平均', this.average)
+            StatsValueRow({ label: '有输入的日子平均', value: this.average })
           }
           .width('100%')
         }
@@ -418,7 +399,12 @@ export struct StatsSettingsPage {
               Divider().color($r('app.color.set_line')).strokeWidth(0.5).margin({ left: 16, right: 16 })
               Column() {
                 ForEach(this.vocabLevels, (level: StatsLevelJson) => {
-                  this.vocabLevelRow(level)
+                  StatsVocabLevelRow({
+                    name: level.name,
+                    seen: level.seen,
+                    familiar: level.familiar,
+                    total: level.total
+                  })
                 }, (level: StatsLevelJson) => `level_${level.name}_${level.seen}_${level.familiar}`)
               }
               .width('100%')
@@ -442,14 +428,49 @@ export struct StatsSettingsPage {
     .align(Alignment.Top)
   }
 
-  @Builder
-  qualityCell(label: string, value: string) {
+}
+
+/** 输入统计页的数值块：用 @Prop 接收，数值变化时随父组件刷新（@Builder 按值传参不会刷新） */
+@Component
+struct StatsBigValue {
+  @Prop value: string = '';
+  @Prop label: string = '';
+  @Prop sub: string = '';
+
+  build() {
     Column() {
-      Text(value)
+      Text(this.value)
+        .fontSize(40)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.set_text'))
+      Row({ space: 6 }) {
+        Text(this.label)
+          .fontSize(15)
+          .fontColor($r('app.color.set_sub'))
+        Text(this.sub)
+          .fontSize(13)
+          .fontColor($r('app.color.set_sub'))
+      }
+      .margin({ top: 2 })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Center)
+    .padding({ top: 6, bottom: 6 })
+  }
+}
+
+@Component
+struct StatsQualityCell {
+  @Prop label: string = '';
+  @Prop value: string = '';
+
+  build() {
+    Column() {
+      Text(this.value)
         .fontSize(18)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.set_text'))
-      Text(label)
+      Text(this.label)
         .fontSize(12)
         .fontColor($r('app.color.set_sub'))
         .margin({ top: 3 })
@@ -458,15 +479,20 @@ export struct StatsSettingsPage {
     .alignItems(HorizontalAlign.Center)
     .padding({ top: 8, bottom: 8 })
   }
+}
 
-  @Builder
-  valueRow(label: string, value: string) {
+@Component
+struct StatsValueRow {
+  @Prop label: string = '';
+  @Prop value: string = '';
+
+  build() {
     Row() {
-      Text(label)
+      Text(this.label)
         .fontSize(15)
         .fontColor($r('app.color.set_text'))
         .layoutWeight(1)
-      Text(value)
+      Text(this.value)
         .fontSize(14)
         .fontColor($r('app.color.set_sub'))
     }
@@ -475,17 +501,32 @@ export struct StatsSettingsPage {
     .padding({ left: 16, right: 16, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
+}
 
-  @Builder
-  vocabLevelRow(level: StatsLevelJson) {
+@Component
+struct StatsVocabLevelRow {
+  @Prop name: string = '';
+  @Prop seen: number = 0;
+  @Prop familiar: number = 0;
+  @Prop total: number = 0;
+
+  private levelWidth(value: number, total: number): string {
+    if (total <= 0) {
+      return '0%';
+    }
+    const pct = Math.min(100, Math.max(0, value * 100 / total));
+    return `${pct}%`;
+  }
+
+  build() {
     Column() {
       Row() {
-        Text(level.name)
+        Text(this.name)
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.set_text'))
           .layoutWeight(1)
-        Text(`见过 ${level.seen} · 看熟 ${level.familiar} / 共 ${level.total}`)
+        Text(`见过 ${this.seen} · 看熟 ${this.familiar} / 共 ${this.total}`)
           .fontSize(12)
           .fontColor($r('app.color.set_sub'))
       }
@@ -498,12 +539,12 @@ export struct StatsSettingsPage {
           .borderRadius(3)
           .backgroundColor($r('app.color.set_fill'))
         Row()
-          .width(this.levelWidth(level.seen, level.total))
+          .width(this.levelWidth(this.seen, this.total))
           .height(6)
           .borderRadius(3)
           .backgroundColor($r('app.color.set_chart'))
         Row()
-          .width(this.levelWidth(level.familiar, level.total))
+          .width(this.levelWidth(this.familiar, this.total))
           .height(6)
           .borderRadius(3)
           .backgroundColor($r('app.color.set_brand'))

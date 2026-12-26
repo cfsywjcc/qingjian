@@ -107,8 +107,9 @@ export class ImePrefs {
     ImePrefs.open();
   }
 
-  /** 读出的值写进 AppStorage（UI 与引擎从那里取；缺省值与 ImeState.init 一致） */
-  private static loadIntoStorage(): void {
+  /** 读出的值写进 AppStorage（UI 与引擎从那里取；缺省值与 ImeState.init 一致）。
+   *  主应用重读共享 prefs 后也调它，快捷开关等 @StorageLink 订阅的值才会跟着更新。 */
+  public static loadIntoStorage(): void {
     AppStorage.setOrCreate(ImeState.SCHEME, ImePrefs.getString('scheme', 'pinyin26'));
     AppStorage.setOrCreate(ImeState.TRAD, ImePrefs.getBool('trad', false));
     AppStorage.setOrCreate(ImeState.KEY_SOUND, ImePrefs.getBool('keyVibrate', true));
@@ -208,13 +209,15 @@ export class ImePrefs {
     if (ImePrefs.applyingRemote) {
       return;
     }
-    // 每次写盘都广播（防抖在钩子实现里）：另一端进程收到后重读配置
+    // 先把本端设置写成共享目录请求 / 排好广播，再通知界面：界面收到 REVISION 后重读或
+    // hydrate 时，能看到这份新请求（pending.seq 更大），不会被扩展写来的旧快照覆盖回去
     if (ImePrefs.onSettingsPersisted !== undefined) {
       ImePrefs.onSettingsPersisted();
     }
     if (ImePrefs.onPersist !== undefined) {
       ImePrefs.onPersist();
     }
+    ImeState.bumpRevision();
   }
 
   // ---------- 类型化读写：AppStorage 与 preferences 同步走 ----------
@@ -872,8 +875,9 @@ export class ImePrefs {
    * 应用另一端传来的设置快照：只写出现过的字段；期间不广播/不回写（applySnapshot 返回后调用方
    * 再让引擎同步）。所有值仍走 typed setter，AppStorage 与 prefs 保持一致。
    */
-  public static applySnapshot(s: TransferSettingsJson): void {
+  public static applySnapshot(s: TransferSettingsJson): boolean {
     const prev = ImePrefs.applyingRemote;
+    const before = JSON.stringify(ImePrefs.snapshot());
     ImePrefs.applyingRemote = true;
     try {
       if (s.scheme !== undefined) {
@@ -1047,5 +1051,37 @@ export class ImePrefs {
     } finally {
       ImePrefs.applyingRemote = prev;
     }
+    // 值真的变了才惊动界面（快照每次输入结束都会重写，原样应用不能让页面反复重读）
+    const after = JSON.stringify(ImePrefs.snapshot());
+    if (!prev && before !== after) {
+      ImeState.bumpRevision();
+      return true;
+    }
+    return false;
+  }
+
+  // ---------- 内部状态（不广播、不算设置改动） ----------
+
+  /** 写一条内部状态：落盘但不触发设置广播 / 修订号（剪贴板去重时间戳这类高频小数据用） */
+  public static setInternal(key: string, value: string): void {
+    try {
+      ImePrefs.store?.putSync(key, value);
+      ImePrefs.store?.flush();
+    } catch (err) {
+      // 写盘失败下次再写
+    }
+  }
+
+  public static getInternal(key: string, fallback: string): string {
+    return ImePrefs.getString(key, fallback);
+  }
+
+  /** 上次已收进剪贴板历史的系统剪贴板时间戳（跨进程重启保留，避免同一份内容反复记入） */
+  public static clipboardSeen(): string {
+    return ImePrefs.getString('clipLastSeen', '');
+  }
+
+  public static setClipboardSeen(stamp: string): void {
+    ImePrefs.setInternal('clipLastSeen', stamp);
   }
 }
