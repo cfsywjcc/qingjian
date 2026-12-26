@@ -48,7 +48,7 @@
 | `entryability/EntryAbility.ets` | 主应用生命周期：初始化 `ImeSession`/`ImePrefs`/`ImeShare`，加载 `pages/Index` |
 | `pages/Index.ets` | 主应用三 Tab（首页 / 生词本 / 设置）与二级页导航；读取扩展写出的状态快照 |
 | `pages/PanelPreview.ets` | 不接输入法框架的面板预览页，真机校对键盘/面板布局用 |
-| `settings/` | 主应用与扩展共用设置页：`SettingsNav`、`SettingsUI`、`InputSettings`、`KeyboardSettings`、`AppearanceSettings`、`DictSettings`、`HandwritingSettings`、`DataPages`、`NetworkSettings`、`LocalModelSettings`、`AssetDownloadSettings`、`AssetSources`、`AssetInstall`、`LicensesPage`、`PrivacyPage`、`ClipboardSettings`、`ShortcutSettings`、`VocabView` |
+| `settings/` | 主应用与扩展共用设置页：`SettingsNav`、`SettingsUI`、`InputSettings`、`KeyboardSettings`、`AppearanceSettings`、`DictSettings`、`HandwritingSettings`、`DataPages`、`NetworkSettings`、`LicensesPage`、`PrivacyPage`、`ClipboardSettings`、`ShortcutSettings`、`VocabView` |
 | `inputmethod/InputMethodService.ets` | 输入法扩展入口（`InputMethodExtensionAbility`）：初始化 `ImeSession`、`ImePrefs`、`KeyFeedback`、`PanelController`、`DataBootstrap`、`ImeShare`，启动引擎并同步 |
 | `inputmethod/model/` | 模型层（见下表） |
 | `inputmethod/components/` | 键盘与 UI 组件：`QwertyKeyboard`、`NineKeyKeyboard`、`ZhuyinKeyboard`、`SymbolPadKeyboard`、`KeyboardBoard`、`KeyCap`、`CandidateBar`、`CandidateExpand`、`TopBar`、`ToolbarTune`、`OhosBottomBar`、`PanelHead`、`SymbolPanel`、`EmojiPanel`、`ClipboardPanel`、`PiecesPanel`、`KeyboardPicker`、`FunctionsPanel`、`VoicePanel`、`HandwritePanel`、`PhraseEditor`、`ResizeOverlay`、`FloatBar`、`NoticeBar`、`DesktopCandidates`、`SettingsPanel`、`Glyph` 等 |
@@ -71,8 +71,7 @@
 | `ImeShare.ets` | 共享沙箱目录探测与路径（`stateDir`、`incomingDir`、`exportDir`、`backupDir`、`restoreDir`、`manifestPath`、`outboxPath`、`inboxPath`） |
 | `ImeTransfer.ets` | 主应用 ↔ 扩展的中转协议实现：设置补丁、命令队列、状态快照、导出、备份/恢复 |
 | `ImeDataSync.ets` | 扩展启动/同步时消费主应用请求、导入 `incoming/` 词库、回写快照 |
-| `ImeBackup.ets`、`ImeAssetInstall.ets` | 备份/恢复（zip + SHA-256 校验）与按需资源下载安装 |
-| `DataBootstrap.ets` | 随包数据解包到沙箱（manifest 比对，失败重试） |
+| `ImeBackup.ets` | 备份/恢复（zip + SHA-256 校验）；`qj_asset` 仅剩 status 查询资源就位。随包数据已改在安装包 resfile（安装时自动解出、只读），`InputMethodService` 经 `context.resourceDir` 直接交给内核 |
 | `PanelStores.ets` | `ClipboardStore`、`PhraseStore`（剪贴板历史与常用语落盘） |
 | `FloatingEditorModel.ets` | 悬浮编辑框的纯逻辑模型（缓冲、光标、字段、成对符号、分组） |
 | `StripRenderer.ets`、`DesktopRenderer.ets` | 候选条位图与桌面候选窗位图的渲染/显示封装 |

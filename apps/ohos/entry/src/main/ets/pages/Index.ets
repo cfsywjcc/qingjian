@@ -1041,10 +1041,8 @@ struct SettingsHome {
 
         SetGroupTitle({ label: '其他' })
         SetGroup() {
-          // 主应用下载资源后经共享目录交给扩展安装（数据仍归扩展管理）
-          this.navRow(new SettingsRow('assets', '资源下载', ''), 0, 3)
-          this.navRow(new SettingsRow('data', '数据', ''), 1, 3)
-          this.navRow(new SettingsRow('about', '关于', this.version), 2, 3)
+          this.navRow(new SettingsRow('data', '数据', ''), 0, 2)
+          this.navRow(new SettingsRow('about', '关于', this.version), 1, 2)
         }
 
         Column().height(20)

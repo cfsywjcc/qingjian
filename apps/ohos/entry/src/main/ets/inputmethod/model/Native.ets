@@ -644,30 +644,6 @@ export class Native {
     }
   }
 
-  /** 异步安装（解包大模型不堵主线程）：立刻返回任务号，>0 才有效 */
-  public static assetInstallAsync(request: AssetRequest): number {
-    if (native === undefined) {
-      return 0;
-    }
-    return native.assetInstallAsync(JSON.stringify(request));
-  }
-
-  /** 轮询异步安装：还在跑返回 null，跑完返回结果并清掉任务 */
-  public static assetInstallPoll(job: number): AssetResult | null {
-    if (native === undefined) {
-      return null;
-    }
-    const json = native.assetInstallPoll(job);
-    if (json === undefined) {
-      return null;
-    }
-    try {
-      return JSON.parse(json) as AssetResult;
-    } catch (err) {
-      return { ok: false, message: '内核返回的不是 JSON' };
-    }
-  }
-
   /**
    * 全键盘的组合键注入（napi_init.cpp 走 NDK libohinput，API 12+，不依赖 API 26 的 ETS 注入）：
    * 一次完整序列 = 修饰键按下 → 目标键按下 / 抬起 → 修饰键逆序抬起。

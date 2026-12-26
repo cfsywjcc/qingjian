@@ -159,15 +159,11 @@ export interface TransferCommandJson {
   known?: boolean;
   habits?: boolean;
   vocabulary?: boolean;
-  /** restore 时要恢复的文件（共享目录 restore/ 下的路径）；installAsset 时 [src] 为共享目录 assets/ 下的下载文件 */
+  /** restore 时要恢复的文件（共享目录 restore/ 下的路径） */
   paths?: string[];
-  /** installAsset / removeAsset 的资源档位（仅 asr：160ms / 480ms） */
-  tier?: string;
-  /** installAsset 期望的原始文件 SHA-256，空串跳过校验 */
-  sha256?: string;
 }
 
-/** 共享目录中转：某份按需资源的安装状态（key 为 kind 或 kind:tier） */
+/** 共享目录中转：某份随包资源的就位状态（key 为 kind 或 kind:tier） */
 export interface TransferAssetJson {
   key: string;
   installed: boolean;
@@ -262,6 +258,4 @@ export interface TransferStateJson {
   backup?: TransferBackupJson;
   restore?: TransferRestoreJson;
   assets?: TransferAssetJson[];
-  assetPending?: string;
-  assetMessage?: string;
 }

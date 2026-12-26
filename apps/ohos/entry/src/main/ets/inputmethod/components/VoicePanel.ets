@@ -46,7 +46,7 @@ export struct VoicePanel {
         if (!now) {
           this.clearLoadTimer();
           if (!ImeEngine.voiceAvailable()) {
-            this.error = '本地语音模型加载失败，请到设置里检查或重新下载';
+            this.error = '本地语音模型加载失败，请到设置里检查语音识别';
           }
         }
       }, 300);

@@ -8,7 +8,11 @@
  * OH_Input_RequestInjection 弹窗申请注入授权，不依赖 API 26 的 ETS 注入）：
  * - 字母 / 数字 / 标点 / 空格 / 回车 / 退格全部注入系统按键事件，经系统分发回输入法
  *   （PhysicalKeys：组句、选词、全半角标点、空格上屏首选、退格删组句等），中文输入与物理键盘一致；
- *   需要上档（Shift 按住或 Caps 锁）时注入 Shift+键；注入不可用时退回直接上屏 / 本地操作保证能打字；
+ *   需要上档（Shift 按住或 Caps 锁）时注入 Shift+键；
+ *   授权状态在面板启动时探测一次（injectAuthorizedStatus，查不到再用 KEYCODE_UNKNOWN 测试注入兜底）：
+ *   未授权先拉系统授权弹窗申请一次，申请不到（不支持 / 拒绝 / 被其他应用占用）才整个键面切本地模式——
+ *   本地模式下字母 / 数字 / 标点 / 空格 / 回车直接进输入法内核（组句 / 候选 /
+ *   中英切换与物理键盘一致），全选 / 剪贴板等走输入法自己的编辑动作，不逐键尝试注入；
  * - Shift 单击注入 Shift 键事件（系统 → 输入法 PhysicalKeys 单 Shift 抬手切中英），按住 Shift 再敲别的键
  *   则是上档组合（抬手不再单独注入 Shift）；
  * - Esc、F1–F12、小艺键单点注入（Fn 按住或 Fn 锁亮着时 F 排改注入副标注功能键：亮度 / 键盘灯 /
@@ -322,8 +326,6 @@ export struct FullKeyboardPanel {
   private repeaters: Map<string, KeyRepeat> = new Map<string, KeyRepeat>();
   /** 已进入连发的键抬手后抑制这次 onClick 补发（下一次按下时清掉本键残留） */
   private suppressed: string[] = [];
-  /** 上次拉注入授权弹窗的时间（毫秒）：连发时撞上 201 不重复请求 */
-  private lastAuthAsk: number = 0;
   /** 板面实测宽高（vp）：键宽与键高都按它算，宽窄屏、横竖屏都保持 6 行 15u 的比例 */
   @State bw: number = 0;
   @State bh: number = 0;
@@ -341,6 +343,74 @@ export struct FullKeyboardPanel {
 
   /** 「无法注入」提示只说一次，免得连点组合键时刷屏 */
   private injectWarned: boolean = false;
+  /** 本地模式：没拿到注入授权时整个键面直接本地处理，按键不再尝试注入 */
+  private localMode: boolean = false;
+
+  aboutToAppear(): void {
+    this.probeInject();
+  }
+
+  /** 面板启动时探测注入授权：已授权直接注入；未授权先拉一次系统授权弹窗申请，
+   *  申请不到（设备不支持授权 / 用户拒绝 / 其他应用占用）才切本地模式——
+   *  字母 / 标点 / 空格 / 回车直接进输入法内核，编辑键直接操作输入框。 */
+  private probeInject(): void {
+    const status = Native.injectAuthorizedStatus();
+    if (status === 2) {
+      return;
+    }
+    if (status === 0) {
+      this.requestAuth();
+      return;
+    }
+    if (status === -1) {
+      // 查不到授权状态（设备没有查询接口）：用一次测试注入判定，
+      // KEYCODE_UNKNOWN 真授权了也只是分发一个无意义键码，无副作用
+      if (Native.injectKey(KeyCode.KEYCODE_UNKNOWN as number) === 0) {
+        return;
+      }
+      this.requestAuth();
+      return;
+    }
+    this.localMode = true;
+    this.warnInject();
+  }
+
+  /** 拉系统授权弹窗；用户的选择经原生回调落到授权状态里，轮询拿结论 */
+  private requestAuth(): void {
+    const result = Native.requestInjectAuthorize();
+    if (result === 3900007) {
+      return;
+    }
+    if (result === 0 || result === 3900005 || result === 3900006) {
+      this.waitAuthResult(0);
+      return;
+    }
+    // 801 设备不支持授权申请 / 3900008 其他应用已占用授权 / 其他错误：申请不到，切本地模式
+    this.localMode = true;
+    this.warnInject();
+  }
+
+  /** 等授权弹窗结果：2 已授权 → 注入模式；一直 0（用户拒绝或没选）超时后切本地模式 */
+  private waitAuthResult(round: number): void {
+    setTimeout((): void => {
+      const status = Native.injectAuthorizedStatus();
+      if (status === 2) {
+        return;
+      }
+      if (round >= 30) {
+        this.localMode = true;
+        this.warnInject();
+        return;
+      }
+      this.waitAuthResult(round + 1);
+    }, 500);
+  }
+
+  /** 注入失败一次即整键面切本地模式，之后按键不再尝试注入 */
+  private enterLocalMode(): void {
+    this.localMode = true;
+    this.warnInject();
+  }
 
   aboutToDisappear(): void {
     this.repeaters.forEach((repeater: KeyRepeat): void => {
@@ -350,6 +420,7 @@ export struct FullKeyboardPanel {
     this.suppressed = [];
     this.heldMods = [];
     this.capsOn = false;
+    this.localMode = false;
   }
 
   /** 单个键宽单位（vp） */
@@ -616,7 +687,7 @@ export struct FullKeyboardPanel {
       return;
     }
     this.injectWarned = true;
-    this.toast('无法注入组合键：当前系统未授予青简「按键注入」权限');
+    this.toast('未获得「按键注入」授权，全键盘改用本地输入');
   }
 
   /** 注入不可用时的兜底：Ctrl + A/C/X/V 走输入法自己的选区 / 剪贴板操作 */
@@ -658,98 +729,69 @@ export struct FullKeyboardPanel {
   }
 
   /**
-   * 无注入权限（201）：API 20+ 拉起系统授权弹窗，提示用户允许后再按一次；
-   * retry 为授权后立刻重试的注入，onFail 是仍不可用时的降级动作。
+   * 本地模式判定：面板启动时探测一次授权（probeInject），没授权就整体切本地；
+   * 注入模式下按键若失败（201 无权限 / 801 不支持 / 其他错误）也当场切本地并回退本动作。
+   * 不拉系统授权弹窗——弹窗会抢焦点导致输入会话失联，后续本地按键也全部无效。
+   * 本地模式下全键盘照常打字（组句 / 候选 / 编辑 / 中英切换），仅系统级功能键受限。
    */
-  private askInjectPermission(retry: () => number, onFail: () => void): boolean {
-    // 长按连发每 55ms 都会再撞上 201：3 秒内不重复拉弹窗 / 提示，免得刷屏与触发重复请求错误
-    const now = Date.now();
-    if (now - this.lastAuthAsk < 3000) {
-      return false;
-    }
-    this.lastAuthAsk = now;
-    const result = Native.requestInjectAuthorize();
-    if (result === 0 || result === 3900005) {
-      this.toast('请在弹窗中允许青简「按键注入」，允许后再按一次');
-      return false;
-    }
-    if (result === 3900007) {
-      // 已授权（状态尚未同步）：立刻再注入一次
-      if (retry() === 0) {
-        return true;
-      }
-      onFail();
-      return false;
-    }
-    if (result === 3900008) {
-      this.toast('其他应用已获得按键注入授权，青简暂时无法注入按键');
-      onFail();
-      return false;
-    }
-    // API 20 以下没弹窗授权接口，或系统不支持：退回兜底 / 提示
-    onFail();
-    return false;
-  }
-
-  /** 单键注入并失败时退回本地动作（直接上屏 / 本地编辑），保证没授权也能正常打字 */
   private injectOrLocal(code: number, local: () => void): void {
+    if (this.localMode) {
+      local();
+      return;
+    }
     const result = Native.injectKey(code);
     if (result === 0) {
       return;
     }
-    if (result === 201 && this.askInjectPermission((): number => Native.injectKey(code),
-      (): void => this.warnInject())) {
-      return;
-    }
-    if (result !== 201) {
-      this.warnInject();
-    }
+    this.enterLocalMode();
     local();
   }
 
   /** 上档键注入（注入 Shift+键），失败时退回本地动作 */
   private injectShiftedOrLocal(key: KeyCode, local: () => void): void {
+    if (this.localMode) {
+      local();
+      return;
+    }
     const result = this.injectNative([KeyCode.KEYCODE_SHIFT_LEFT], key);
     if (result === 0) {
       return;
     }
-    if (result === 201 && this.askInjectPermission((): number => this.injectNative([KeyCode.KEYCODE_SHIFT_LEFT], key),
-      (): void => this.warnInject())) {
-      return;
-    }
-    if (result !== 201) {
-      this.warnInject();
-    }
+    this.enterLocalMode();
     local();
   }
 
   /** 组合键注入（同步）：原生一次完成「修饰键按下 → 目标键按下 / 抬起 → 修饰键松开」 */
   private injectCombo(mods: KeyCode[], key: KeyCode): void {
+    if (this.localMode) {
+      this.degradeCombo(mods, key);
+      return;
+    }
     const result = this.injectNative(mods, key);
     if (result === 0) {
       return;
     }
-    if (result === 201) {
-      this.askInjectPermission((): number => this.injectNative(mods, key),
-        (): void => this.degradeCombo(mods, key));
-      return;
-    }
-    // 801 不支持 / -1 内核没装好 / 401 参数错 / 其他服务异常：先退回本地兜底，兜不了提示一次
+    // 没权限 / 不支持：切本地模式，Ctrl+A/C/X/V 走本地选区 / 剪贴板
+    this.enterLocalMode();
     this.degradeCombo(mods, key);
   }
 
-  /** 单键注入（同步）：Esc、F1–F12 / Fn 功能键、小艺键等没有本地文字动作的键 */
-  private injectSingle(code: number): void {
+  /** 单键注入（同步）：Esc、F1–F12 / Fn 功能键、小艺键、鸿蒙键；本地模式下只跑有本地动作的键 */
+  private injectSingleOr(code: number, local: (() => void) | undefined): void {
+    if (this.localMode) {
+      if (local !== undefined) {
+        local();
+      }
+      return;
+    }
     const result = Native.injectKey(code);
     if (result === 0) {
       return;
     }
-    if (result === 201) {
-      this.askInjectPermission((): number => Native.injectKey(code),
-        (): void => this.warnInject());
-      return;
+    this.enterLocalMode();
+    if (local !== undefined) {
+      local();
     }
-    this.warnInject();
   }
 
   /** repeat 为 true 表示这一拍来自长按连发（退格走 repeat 语义，不重复触发成对符号删除） */
@@ -800,7 +842,8 @@ export struct FullKeyboardPanel {
         if (this.metaUsed) {
           this.metaUsed = false;
         } else {
-          this.injectSingle(KeyCode.KEYCODE_META_LEFT as number);
+          // 鸿蒙键单点：没注入权限时键盘内没有等价动作，静默忽略
+          this.injectSingleOr(KeyCode.KEYCODE_META_LEFT as number, undefined);
         }
       }
       return;
@@ -903,7 +946,11 @@ export struct FullKeyboardPanel {
       }
     }
     if (target !== undefined) {
-      this.injectSingle(target as number);
+      // 没注入权限时回退到键盘内处理：Esc 退回输入法自己的收回组句（同 PhysicalKeys ESCAPE 的本地动作）
+      const local = key.code === 'Escape' ? (): void => {
+        ImeSession.reinput();
+      } : undefined;
+      this.injectSingleOr(target as number, local);
     }
   }
 

@@ -1,6 +1,6 @@
 /**
  * 备份与恢复（只在输入法扩展里执行；共享目录只做文件中转）：
- * - 备份：把学习数据 / 导入词库 / 在线下载的资源 / 完整数据（再加设置）拷进临时目录，
+ * - 备份：把学习数据 / 导入词库 / 内置资源 / 完整数据（再加设置）拷进临时目录，
  *   写 manifest.json（含每个文件的大小与 SHA-256），再用 zlib 打成 zip 放到共享目录 backup/。
  * - 恢复：解压到临时目录，先校验 manifest 与每个文件的 SHA-256，再覆盖回扩展自己的目录；
  *   也支持恢复旧版逐个导出的 .tsv / .json 学习数据文件。
@@ -637,15 +637,8 @@ export class ImeBackup {
             touchedData = true;
           }
         } else if (entry.path.startsWith('resources/')) {
-          const rel = entry.path.substring('resources/'.length);
-          if (rel.length === 0) {
-            continue;
-          }
-          const ok = await ImeBackup.copyFile(src, `${ImeEngine.dataDir}/${rel}`);
-          if (ok) {
-            files++;
-            touchedData = true;
-          }
+          // 随包资源已在安装包 resfile 只读就位（完全离线方案），数据目录不再可写，恢复时跳过
+          continue;
         } else if (entry.path === 'settings/settings.json') {
           try {
             const settings = JSON.parse(ImeBackup.readText(src)) as TransferSettingsJson;
@@ -658,7 +651,7 @@ export class ImeBackup {
         }
       }
       const scopeName = scope === 'learning' ? '学习数据' : scope === 'dicts' ? '词库'
-        : scope === 'resources' ? '下载资源' : '完整备份';
+        : scope === 'resources' ? '内置资源' : '完整备份';
       return {
         ok: files > 0,
         files: files,

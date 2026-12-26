@@ -17,11 +17,11 @@ export struct NoticeBar {
   @StorageProp(ImeState.PAL_GLOSS) palGloss: string = '#595959';
 
   private message(): string {
-    return '本地语音模型还没装好或加载失败，去设置里下载…';
+    return '本地语音模型没加载成功，去设置里检查语音识别…';
   }
 
   private hint(): string {
-    return '本地语音模型在青简RQ设置 → 打字 → 语音识别里下载';
+    return '本地语音模型异常，到青简RQ设置 → 打字 → 语音识别里检查';
   }
 
   build() {

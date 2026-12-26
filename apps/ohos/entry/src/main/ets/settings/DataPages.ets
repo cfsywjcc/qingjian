@@ -714,7 +714,7 @@ export struct DataSettingsPage {
       return '词库';
     }
     if (scope === 'resources') {
-      return '下载的资源';
+      return '内置资源';
     }
     return '完整备份';
   }
@@ -851,7 +851,7 @@ export struct DataSettingsPage {
   private confirmClearBackup(): void {
     AlertDialog.show({
       title: '清空备份缓存',
-      message: '删除共享目录里缓存的备份包与临时文件；学习数据、词库、下载资源不受影响。',
+      message: '删除共享目录里缓存的备份包与临时文件；学习数据、词库、内置资源不受影响。',
       primaryButton: {
         value: '取消',
         action: (): void => {
@@ -1179,7 +1179,7 @@ export struct DataSettingsPage {
             }
           })
           SetRowProxy({
-            title: '备份下载资源',
+            title: '备份内置资源',
             value: '词库与模型',
             onPick: (): void => {
               this.confirmStartBackup('resources');
@@ -1350,7 +1350,7 @@ export struct AboutSettingsPage {
             Text('全部在本机')
               .fontSize(16)
               .fontColor($r('app.color.set_text'))
-            Text('打字、学习、统计都在设备上完成，联网功能只用在下载资源。')
+            Text('打字、学习、统计都在设备上完成，应用不联网。')
               .fontSize(13)
               .fontColor($r('app.color.set_sub'))
               .margin({ top: 4 })

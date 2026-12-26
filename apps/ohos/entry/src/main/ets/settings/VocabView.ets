@@ -626,7 +626,7 @@ export struct VocabView {
                   .textAlign(TextAlign.Center)
                   .lineHeight(20)
                 if ((this.page?.seen ?? 0) === 0 && this.langCode === 'en' && !this.glossaryInstalled) {
-                  Text('英文生词依赖「资源下载」里的英文释义表，下载后打字才会开始记录。')
+                  Text('英文释义表还没就绪（随包资源首启自动安装），稍后再看。')
                     .fontSize(12)
                     .fontColor($r('app.color.set_fresh'))
                     .width('100%')

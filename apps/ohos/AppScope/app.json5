@@ -1,11 +1,10 @@
 {
   "app": {
-    "bundleName": "com.rqxjqr.qingjian",
-    //"bundleName": "com.rqxjqr.zhenjian",
+    "bundleName": "com.rqxjqr.zhenjian",
     "vendor": "rqxjqr",
-    "versionCode": 1000002,
-    "versionName": "1.0.2",
-    "buildVersion": "3",
+    "versionCode": 1000003,
+    "versionName": "1.0.3",
+    "buildVersion": "5",
     "icon": "$media:layered_image",
     "label": "$string:app_name"
   }

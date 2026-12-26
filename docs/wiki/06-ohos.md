@@ -33,7 +33,7 @@ apps/ohos/
 | 引擎 | 无（`ImeEngine.handle = 0`） | `ImeEngine.start(dataDir, userDir)`，原生 `libqingjian_ohos.so` 在扩展进程内 |
 | Store 访问 | 不直接读写扩展数据；读 `ime-to-main.json` 快照、写 `main-to-ime.json` 请求 | 真正执行统计/生词本/词库/剪贴板/学习数据读写、导出/备份/恢复 |
 | 共享资源 | `ImeShare` 探测共享目录；`ImePrefs` 优先用共享 `dataGroupId` 的 preferences | 同左 |
-| 权限/能力 | UI、文件选择、导出目标选择、资源下载管理 | 键盘、候选、面板、引擎、模型安装、剪贴板监听（安全控件） |
+| 权限/能力 | UI、文件选择、导出目标选择 | 键盘、候选、面板、引擎、随包资源本地解装、剪贴板监听（安全控件） |
 
 共享沙箱由 `module.json5` 的 `dataGroupIds` 声明（当前列 `group.1516753898738609178` 与 `qingjian`，运行时按序探测被当前签名 profile 授权的一个）。未批下来或探测失败时，`ImeShare.groupDir()` 为空，相关功能静默降级（本地存储 + 提示不可用），输入法照常工作。
 
@@ -50,19 +50,20 @@ ImeSession.init → ImePrefs.init → KeyFeedback.init → PanelController.onCre
   → ImeSession.syncEngine()                           // 全量同步方案/外观/选项/云端/语音/子类型
 ```
 
-### 3.2 `DataBootstrap`（随包数据）
+### 3.2 随包数据（resfile 直读）
 
-- `apps/ohos/scripts/stage-data.py` 把产品 `.qj`（或样例数据）拷入 `rawfile/data/` 并写 `manifest.json`（文件名 → 字节数）。
-- 首启：读取 rawfile manifest 与沙箱 `filesDir/data/manifest.json` 比对；一致且 `dict.qj` 存在则跳过（避免每次唤起重解上百 MB）。
-- 不一致：只删除旧 manifest 列出的文件（**不碰**用户从设置页下载到同目录的按需资源），逐个解包；单个文件失败不拖垮整轮，只把成功的写入 manifest，失败的留待下次重试（`data/.boot-target` 记录已尝试过的清单，防止可选文件失败导致反复重拷）。
-- 老包无 manifest 时按 `LEGACY_FILES`（`dict.tsv`、`english.tsv`）兜底。
-- 返回数据目录；失败返回空串，内核装配失败时字母原样上屏。
+- `apps/ohos/scripts/stage-data.py` 把产品 `.qj`（或样例数据）拷入 `resources/resfile/data/`；扩展词库 /
+  释义表 / 语言模型 / 语音模型（480ms）的压缩包先在本机核对 SHA-256 再解开成品一并放入（总约 308 MB，gitignore）。
+- resfile 是安装包资源目录：**安装时系统自动解出、只读、无需任何解包**，运行时经
+  `context.resourceDir` 拿绝对路径，词库 `.qj` 由内核直接 mmap（`DataBootstrap` 已删除）。
 
-### 3.3 按需资源（`assets.rs` + `ImeAssetInstall.ets`）
+### 3.3 引擎装配与语音模型
 
-- Rust 出口：`qj_asset`（清单/状态/安装结果查询）、`qj_asset_install_async`（异步下载安装）、`qj_asset_install_poll`（轮询进度/结果）。
-- 下载包落盘前逐份校验 SHA-256；`qjz`（gzip）、语言模型 `tar.gz`、语音模型 `tar.bz2` 由 Rust 解包（`qingjian-format` 的 `qjz`、`tar`、`bzip2`、`sha2`）。
-- 可下载的大件包括通用扩展词库 `general.qj`、语言模型 `lm.qj`、部分释义表/语音模型等，用于缩小安装包体积；缺失 `lm.qj` 时整句降级、缺失 `general` 时仅少扩展词库。
+- `InputMethodService.onCreate`：`ImeEngine.start(`${resourceDir}/data`, userDir)`，学习数据落共享沙箱 / `filesDir/user`。
+- 语音模型 `models/asr/480ms`（resfile 只读）绝对路径写进 `ImePrefs.voiceLocalDir()`，内核按 local_dir 加载；
+  扩展启动时校验 encoder 存在，失效就重指 resfile 并置就绪。
+- Rust 出口 `qj_asset` 仅剩 `status` 查询在用（备份 / 生词本判断资源就位）；install / remove 已无调用方。
+  清单、SHA-256 与压缩包缓存来源见 `docs/notes/ohos-ondemand-downloads.md`。
 
 ## 4. Rust NAPI 出口
 
@@ -121,7 +122,7 @@ ImeSession.init → ImePrefs.init → KeyFeedback.init → PanelController.onCre
 - **悬浮编辑框**（剪贴板/常用语编辑）：对齐安卓 `FloatingEditor` 机制——`EDIT_OPEN` 布尔与 `MODE` 正交，编辑框是根容器最上层；输入码/分组字段直输；`ImeSession` 在上屏/退格/回车/光标/成对符号处重定向到编辑缓冲；面板高度叠加 `EDITOR_AREA_VP = 190`（对齐安卓 190dp，键盘高度不变）；使用系统 `TextArea/TextInput` 绑定 AppStorage 缓冲并用 controller 同步光标。
 - **桌面模式**（2in1 / 接实体键盘）：`StatusBar.ets` 常驻悬浮状态栏（中/En、方案短名、`，。`/`,.`、键盘键），整条可拖动；实体键盘经 `PhysicalKeys` 映射；候选窗走 `DesktopRenderer`/`DesktopCandidates`（桌面竖排/横排、深色模式）。
 - **手写**：`HandwritePanel` 抬笔即识别（ochwpro 模型随包，`qingjian-neural` `ochw` feature，Rust 侧 `qj_handwrite_*`），候选接入 `CandidateBar`；删除键优先删笔画，无笔画才退格并支持长按连删；字表过滤保留汉字 + ASCII 字母数字。
-- **语音**：`VoicePanel`、`Recorder`（PCM 采集）；识别方为云端（`qingjian-voice`）或本地离线（`qingjian-asr`，模型按需下载，`LocalVoiceState` 记录状态）；`qj_voice_*`/`qj_commit_voice` 上屏。
+- **语音**：`VoicePanel`、`Recorder`（PCM 采集）；识别方为本地离线（`qingjian-asr`，模型随包内置 480ms 档，`LocalVoiceState` 记录状态）；`qj_voice_*`/`qj_commit_voice` 上屏。
 - **设置**：主应用与扩展共用 `settings/` 组件，按分组（状态卡、打字、学语言、剪贴板、其他）呈现；详情见 `docs/design/harmony-ui.md`。主应用设置只做展示与发请求（`ImeTransfer`），实际生效在扩展内。
 
 ## 8. 构建与验证

@@ -127,12 +127,6 @@ export class ImeShare {
     return dir === '' ? '' : `${dir}/restore`;
   }
 
-  /** 按需资源下载暂存目录：主应用下载后放这里，扩展消费 installAsset 命令校验并安装到扩展 dataDir */
-  public static assetDir(): string {
-    const dir = ImeShare.dir;
-    return dir === '' ? '' : `${dir}/assets`;
-  }
-
   /** 本进程的 filesDir（扩展里当备份/恢复的临时工作目录） */
   public static workDir(): string {
     return ImeShare.workRoot;

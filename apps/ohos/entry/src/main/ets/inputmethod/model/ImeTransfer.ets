@@ -8,13 +8,12 @@
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { commonEventManager } from '@kit.BasicServicesKit';
-import { ImeAssetInstall } from './ImeAssetInstall';
 import { ImeBackup } from './ImeBackup';
 import { ImeEngine } from './ImeEngine';
 import { ImePrefs } from './ImePrefs';
 import { ImeShare } from './ImeShare';
 import { LocalVoiceStateFile } from './LocalVoiceState';
-import { AssetRequest, AssetResult, AssetState, Native } from './Native';
+import { AssetRequest, AssetState, Native } from './Native';
 import {
   ClipRequestJson,
   DictRequestJson,
@@ -47,13 +46,6 @@ export class ImeTransfer {
 
   /** 恢复完成后的回调（扩展里由 ImeSession 挂上，重新同步引擎/外观） */
   public static onRestored: (() => void) | undefined = undefined;
-
-  /** 按需资源安装 / 删除完成后的回调（扩展里由 ImeSession 挂上，重同步语音等配置） */
-  public static onAssetsChanged: (() => void) | undefined = undefined;
-
-  /** 当前异步安装的资源 key（kind 或 kind:tier），写进状态给主应用看 */
-  private static assetPending: string = '';
-  private static assetMessage: string = '';
 
   /** 共享目录是否可用 */
   public static shared(): boolean {
@@ -440,89 +432,6 @@ export class ImeTransfer {
       const paths = cmd.paths ?? [];
       ImeTransfer.requestRestore(scope, paths);
       outcome.message = '已开始恢复';
-    } else if (cmd.op === 'installAsset') {
-      const kind = cmd.target ?? '';
-      const tier = cmd.tier ?? '';
-      const src = cmd.paths !== undefined && cmd.paths.length > 0 ? cmd.paths[0] : '';
-      const sha = cmd.sha256 ?? '';
-      const assetDir = ImeShare.assetDir();
-      if (assetDir === '' || src.indexOf(`${assetDir}/`) !== 0) {
-        outcome.message = '共享目录不可用，无法安装资源';
-      } else {
-        const key = tier.length > 0 ? `${kind}:${tier}` : kind;
-        ImeTransfer.assetPending = key;
-        ImeTransfer.assetMessage = '正在安装…';
-        const req: AssetRequest = {
-          op: 'install',
-          kind: kind,
-          data_dir: ImeEngine.dataDir,
-          src: src,
-          tier: tier,
-          sha256: sha
-        };
-        ImeAssetInstall.start(req, (res: AssetResult): void => {
-          ImeTransfer.assetPending = '';
-          ImeTransfer.assetMessage = res.ok ? res.message : `安装失败：${res.message}`;
-          // 安装结束（无论成败）都删掉暂存下载文件，避免缓存越积越多
-          try {
-            fileIo.unlinkSync(src);
-          } catch (err) {
-            // 暂存文件删不掉下次覆盖
-          }
-          if (res.ok) {
-            // lm / glossary 只在组装引擎时读，装好或删掉都要重建会话，否则本次进程里不生效
-            if (kind === 'lm' || kind === 'glossary' || kind === 'glossary-zh') {
-              ImeEngine.reload();
-            }
-            if (kind === 'asr') {
-              const dir = `${ImeEngine.dataDir}/models/asr/${tier}`;
-              ImePrefs.setVoiceLocalTier(tier);
-              ImePrefs.setVoiceLocalDir(dir);
-              ImePrefs.setVoiceLocalReady(true);
-              ImePrefs.setVoiceProvider('local');
-              LocalVoiceStateFile.write(ImeShare.stateDir(ImeEngine.dataDir), {
-                enabled: true,
-                tier: tier,
-                dir: dir
-              });
-            }
-            if (ImeTransfer.onAssetsChanged !== undefined) {
-              ImeTransfer.onAssetsChanged();
-            }
-          }
-          ImeTransfer.publishState(ImeTransfer.assetMessage, 'installAsset', ImeTransfer.assetMessage);
-        });
-        outcome.message = '已开始安装资源';
-      }
-    } else if (cmd.op === 'removeAsset') {
-      const kind = cmd.target ?? '';
-      const tier = cmd.tier ?? '';
-      const res = Native.asset({
-        op: 'remove',
-        kind: kind,
-        data_dir: ImeEngine.dataDir,
-        tier: tier
-      });
-      if (res.ok && (kind === 'lm' || kind === 'glossary' || kind === 'glossary-zh')) {
-        ImeEngine.reload();
-        if (ImeTransfer.onAssetsChanged !== undefined) {
-          ImeTransfer.onAssetsChanged();
-        }
-      }
-      if (res.ok && kind === 'asr') {
-        if (ImePrefs.voiceLocalTier() === tier) {
-          ImePrefs.setVoiceLocalReady(false);
-        }
-        LocalVoiceStateFile.write(ImeShare.stateDir(ImeEngine.dataDir), {
-          enabled: ImePrefs.voiceProvider() === 'local' && ImePrefs.voiceLocalReady(),
-          tier: ImePrefs.voiceLocalTier(),
-          dir: ImePrefs.voiceLocalDir()
-        });
-        if (ImeTransfer.onAssetsChanged !== undefined) {
-          ImeTransfer.onAssetsChanged();
-        }
-      }
-      outcome.message = res.ok ? res.message : `删除失败：${res.message}`;
     } else if (cmd.op === 'clearBackup') {
       const message = ImeBackup.clearBackup();
       ImeTransfer.writeBackupInfo({
@@ -687,12 +596,10 @@ export class ImeTransfer {
       state.clipboardCount = (clip as object[]).length;
     }
     state.assets = ImeTransfer.collectAssets();
-    state.assetPending = ImeTransfer.assetPending;
-    state.assetMessage = ImeTransfer.assetMessage;
     return state;
   }
 
-  /** 扩展：查各份按需资源是否已装（主应用按这份状态显示资源卡片） */
+  /** 扩展：查各份随包资源是否就位（资源已在 resfile 只读就位，主应用按这份状态显示可用性） */
   private static collectAssets(): TransferAssetJson[] {
     const list: TransferAssetJson[] = [];
     if (ImeEngine.dataDir.length === 0) {

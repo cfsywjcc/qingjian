@@ -209,8 +209,9 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
   `ImeShare` / `ImePrefs` 里的 `DATA_GROUP_IDS` 也按同一顺序逐个探测：AGC 签名机器用 `group.151...`，开源鸿蒙自定义签名机器用 `qingjian`，不能只硬编码其中一个，否则切换签名环境后旧共享沙箱打不开、会静默退回空的本沙箱；
   `preferences.getPreferencesSync({dataGroupId})` 与 `context.getGroupDir()` 全部失败才退回本沙箱，不报错）。
   `ImeShare.init()` 拿到共享目录后会试写一次探针文件 `.qingjian_probe`（写完即删），写不进去也按共享沙箱不可用处理；
-  `ImeShare.isUsable()` 是统一判断。主应用里共享沙箱不可用时，资源下载 / 删除（`AssetDownloadSettings`、`LocalModelSettings`）与词库导入
-  （`DictSettings`）在弹确认框 / 打开文件选择器之前就拦下，并弹 toast + 页面提示，引导到输入法面板操作（词库导入在扩展里本来就不开放，直接提示暂不可用）。
+  `ImeShare.isUsable()` 是统一判断。主应用里共享沙箱不可用时，词库导入（`DictSettings`）在弹确认框 / 打开文件选择器之前就拦下，
+  并弹 toast + 页面提示，引导到输入法面板操作（词库导入在扩展里本来就不开放，直接提示暂不可用）。
+  （资源下载 / 删除的拦截随 2026-12-26 改为完全离线、资源全部随包而移除，见 `docs/notes/ohos-ondemand-downloads.md`。）
 - **共享目录是文件中转站（不承担功能实现）**：只传递数据，扩展负责真正的引擎与数据读写。主应用写的设置改动与命令进 `main-to-ime.json`
   （`settings` 快照 + `commands` 队列：导出 / 备份 / 恢复 / 清空学习数据 / 清空剪贴板 / 删词库 / 生词本查询与改动），扩展 `ImeDataSync.sync()`（onCreate）、
   收到 `qingjian.settings_changed` 广播与每次 inputStart（`ImeSession.syncEngine`）时 `ImeTransfer.consume()`：应用设置补丁到 `ImePrefs`
@@ -218,7 +219,7 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
   主应用设置页、首页、生词本只读 `ime-to-main.json`，导出时再把 `export/` 里的文件复制到用户选的目录；输入结束（`resetHook`）防抖 400ms 刷新快照。
 - **导出、备份与恢复（`ImeBackup`，在扩展里执行）**：导出仍把学习数据逐文件写到共享目录 `export/`，主应用用系统保存选择器（`DocumentViewPicker.save`）
   存到用户位置；数据页「恢复导出的文件」把选中的 `.tsv/.json` 拷进共享目录 `restore/` 并写 `restore` 命令，扩展覆盖回 userDir 后重建引擎，实现导出可逆。
-  备份支持四个范围：`learning`（学习数据）、`dicts`（导入词库）、`resources`（在线下载的 `dicts/general.qj`、`glossary-en.qj`、`glossary-zh.qj`、
+  备份支持四个范围：`learning`（学习数据）、`dicts`（导入词库）、`resources`（随包安装的 `dicts/general.qj`、`glossary-en.qj`、`glossary-zh.qj`、
   `lm.qj`、`models/asr/`）与 `full`（以上全部 + `settings/settings.json`，不含剪贴板）。
   扩展把文件拷进临时目录、逐个算 SHA-256 写 `manifest.json`（`format: qingjian-backup`、`version: 1`、`scope`、`files[{path,size,sha256}]`），
   用 `@kit.BasicServicesKit` 的 `zlib.compressFile` 打成 zip 放到共享目录 `backup/`，结果写进 `ime-to-main.json` 的 `backup` 字段；主应用用 `save` 选择器保存。
@@ -227,7 +228,12 @@ M3–M6 一次做完（明细与未完项见 ohos-core.md 各节），**还没�
 - **词库导入的跨沙箱通路**：主应用只负责把用户选的文件拷进共享沙箱 `incoming/`，扩展 `ImeDataSync.sync()`（onCreate）逐个调 `dictionaries` 出口导入
   （转 .qj 进扩展 user/dicts/）、删源文件、把结果写 `manifest.json`。通讯录功能已从鸿蒙壳删除（`DictSettings` 通讯录开关、`contacts.json` 通路、
   `ImeDataSync.loadContacts`、备份里的联系人姓名与 `Native.setContacts` / `ImeEngine.setContacts` 均已移除，Rust 内核的 `set_contacts` 保留）。
-- **按需资源下载的主应用通路**：资源与模型仍归扩展 `dataDir` 管理；主应用把文件流式下载到共享目录 `assets/`，写 `installAsset` 命令（kind / tier / src / sha256），扩展用 `ImeAssetInstall`（`assetInstallAsync` 轮询）校验并解包，结果与各资源安装状态写进 `ime-to-main.json` 的 `assets` / `assetPending` / `assetMessage`；删除走 `removeAsset` 命令。主应用设置主页的「资源下载」与语音识别页的本地模型卡片都走这条通路。
+- **随包数据改走 resfile 直读（2026-12-26，替代解包与按需下载）**：应用完全离线，词库 / 释义表 / 语言模型 /
+  语音模型（480ms 档）以成品文件放安装包 `resources/resfile/data/`（安装时系统自动解出、只读），
+  `InputMethodService.onCreate` 直接 `ImeEngine.start(`${context.resourceDir}/data`, userDir)`，无解包无安装；
+  语音模型目录写进 `ImePrefs.voiceLocalDir()`，扩展启动时校验 encoder 存在、失效重指 resfile。
+  `DataBootstrap` / `ImeAssetInstall` / 下载页文件均已删除，`qj_asset` 仅剩 status 查询；备份 resources 范围
+  只读备份、恢复时跳过（数据目录不再可写）。清单与缓存来源见 `docs/notes/ohos-ondemand-downloads.md`。
 - **主应用设置补齐**：设置主页按安卓版布局——状态卡用系统 `inputMethod` 查当前/启用状态（`InputMethodListDialog` 切换，未启用打开系统输入法设置）；
   学习语言在主页面弹单选；新增剪贴板设置页（条数档位来自内核 `setting_choices`，清空历史写命令给扩展）；词库页删词库、数据页导出/清空/详细日志、
   生词本查询与标认识/删除都按上面的文件中转走。扩展未实现的项（剪贴板记录开关/代码高亮、局域网同步、游戏键盘、滑行等）主应用不放。

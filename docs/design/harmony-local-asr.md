@@ -1,5 +1,11 @@
 # 鸿蒙端本地语音识别：模型按需下载
 
+> **2026-12-26 更新**：按需下载方案已下线，应用改为完全离线——语音模型只随包内置 **480ms 档**，
+> 成品运行文件放安装包 **resfile**（`resources/resfile/data/models/asr/480ms/`，安装时系统自动解出、
+> 只读），运行时经 `context.resourceDir` 直接使用，**没有下载也没有解压安装步骤**；设置页的下载卡片
+> 已移除，`module.json5` 注释掉了网络权限。模型选型与校验值仍然有效；打包与缓存来源见
+> `docs/notes/ohos-ondemand-downloads.md`。
+
 本文只定 HarmonyOS NEXT 输入法上的**本地离线语音识别**：用哪个模型、从哪里下、怎么校验与安装、设置页放什么、识别方怎么切换、怎么验证。云端识别（火山引擎）已从鸿蒙壳下线，鸿蒙版语音只保留本文的本地离线识别（Rust 内核仍保留 volcengine 实现）；入口、面板与 `Transcriber` 接口见 [voice-and-swipe.md](voice-and-swipe.md)，界面规格见 [harmony-ui.md](harmony-ui.md)。其他平台不涉及。
 
 ## 为什么按需下载

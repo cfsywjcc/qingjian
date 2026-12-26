@@ -94,10 +94,6 @@ export class ImeSession {
     ImeTransfer.onRestored = (): void => {
       ImeSession.syncEngine();
     };
-    // 按需资源装好 / 删除后（异步）重同步语音等配置
-    ImeTransfer.onAssetsChanged = (): void => {
-      ImeSession.syncEngine();
-    };
     PanelController.resetHook = (): void => {
       // 编辑框随会话一起收起时恢复输入统计（同安卓 closeEditor → setMetered(true)）
       ImeSession.setMetered(true);

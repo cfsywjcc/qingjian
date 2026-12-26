@@ -735,9 +735,9 @@ export class ImePrefs {
 
   // ---------- 语音识别（仅本地离线模型） ----------
 
-  /** 语音识别方式：'' 未启用 / local 本地离线 */
+  /** 语音识别方式：local 本地离线（缺省开启，模型随包即就绪）/ '' 关闭 */
   public static voiceProvider(): string {
-    return ImePrefs.getString('voiceProvider', '');
+    return ImePrefs.getString('voiceProvider', 'local');
   }
 
   /** 改识别方式；本地模型装好后自动写 local */
@@ -745,16 +745,16 @@ export class ImePrefs {
     ImePrefs.setString('voiceProvider', provider);
   }
 
-  /** 本地模型当前档位：160ms（低延迟，缺省）/ 480ms（高准确率） */
+  /** 本地模型当前档位：随包内置的 480ms（高准确率）；160ms 那档不再分发 */
   public static voiceLocalTier(): string {
-    return ImePrefs.getString('voiceLocalTier', '160ms');
+    return ImePrefs.getString('voiceLocalTier', '480ms');
   }
 
   public static setVoiceLocalTier(tier: string): void {
     ImePrefs.setString('voiceLocalTier', tier);
   }
 
-  /** 本地模型是否已装好（安装完成写 1；删掉模型写 0，入口据此提示重新下载） */
+  /** 本地模型是否就绪：模型随包内置在 resfile，扩展启动时校验目录并置 1（升级旧目录失效也会重指） */
   public static voiceLocalReady(): boolean {
     return ImePrefs.getBool('voiceLocalReady', false);
   }
@@ -763,7 +763,7 @@ export class ImePrefs {
     ImePrefs.setBool('voiceLocalReady', on);
   }
 
-  /** 本地模型目录绝对路径（主应用装好模型后写，输入法扩展按它加载，不猜沙箱路径） */
+  /** 本地模型目录绝对路径（安装包 resfile 下 models/asr/480ms，只读直用；扩展启动时写入） */
   public static voiceLocalDir(): string {
     return ImePrefs.getString('voiceLocalDir', '');
   }

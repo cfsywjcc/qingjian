@@ -5,7 +5,6 @@
  * （allowImport=false）。面板侧根列表顶部带原「键盘设置」tab 的快捷开关（showRoot 时显示）。
  */
 import { AppearanceSettingsPage } from './AppearanceSettings';
-import { AssetDownloadSettingsPage } from './AssetDownloadSettings';
 import { ClipboardSettingsPage } from './ClipboardSettings';
 import { AboutSettingsPage, DataSettingsPage, StatsSettingsPage } from './DataPages';
 import { DictSettingsPage } from './DictSettings';
@@ -33,7 +32,6 @@ const TITLES: string[][] = [
   ['dict', '词库'],
   ['clipboard', '剪贴板'],
   ['voice', '语音识别'],
-  ['assets', '资源下载'],
   ['stats', '输入统计'],
   ['data', '数据'],
   ['about', '关于'],
@@ -87,11 +85,11 @@ export struct SettingsNav {
   /** 面板里的一级入口：输入统计 / 语音识别 / 数据只在主应用里，扩展里不列 */
   private rootPages(): string[] {
     if (!this.allowImport) {
-      return ['input', 'handwrite', 'keyboard', 'shortcut', 'appearance', 'dict', 'clipboard',
-        'assets', 'about'];
+      return ['input', 'handwrite', 'keyboard', 'shortcut', 'appearance', 'dict', 'clipboard', 'voice',
+        'about'];
     }
     return ['input', 'handwrite', 'keyboard', 'shortcut', 'appearance', 'dict', 'clipboard', 'voice',
-      'stats', 'assets', 'data', 'about'];
+      'stats', 'data', 'about'];
   }
 
   /** 快捷开关的当前值 */
@@ -235,8 +233,6 @@ export struct SettingsNav {
       ClipboardSettingsPage()
     } else if (this.topPage() === 'voice') {
       VoicePage()
-    } else if (this.topPage() === 'assets') {
-      AssetDownloadSettingsPage()
     } else if (this.topPage() === 'stats') {
       StatsSettingsPage()
     } else if (this.topPage() === 'data') {
