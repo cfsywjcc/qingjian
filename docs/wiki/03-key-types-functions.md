@@ -130,7 +130,7 @@
 | `ImePrefs`（`ImePrefs.ets`） | preferences 读写：方案（`zhMode` 中文键盘形态唯一真源）、学习语言、外观/主题、剪贴板条数、标点全半角、键盘比例、常用语/剪贴板、云/语音配置等；`flush()` 触发跨进程广播钩子 |
 | `PanelController`（`PanelController.ets`） | 框架事件（`onCreate/onInputStart/onInputStop/onConfigurationUpdate` 等）、面板尺寸计算 `panelHeightPx()`/`keyboardAreaVp()`、屏幕尺寸 `refreshDisplay()`、`reportUiArea()`、`setUiContent` 页面加载（键盘/面板/桌面状态栏）、子类型回调、桌面状态栏定位与拖动 |
 | `ImeShare` / `ImeTransfer` / `ImeDataSync` / `ImeBackup` / `DataBootstrap` | 共享目录探测与路径、中转请求/快照、扩展消费请求与导入、备份恢复、随包数据解包 |
-| `ImeSubtype`（`ImeSubtype.ets`） | 子类型列表与切换、`ensureBound()` 补绑、`onSystemSubtype()` 过滤 |
+| `ImeSubtype`（`ImeSubtype.ets`） | 子类型列表与切换（第一条必须是英文）、收到未绑定子类型立刻补报、`ensureBound()` 兜底、`onSystemSubtype()` 过滤 |
 | `StripRenderer` / `DesktopRenderer` | 调 `ImeEngine` 渲染候选条/桌面候选窗位图并管理显示资源 |
 | `FloatingEditorModel` / `PanelStores` | 编辑框纯逻辑模型；剪贴板/常用语落盘 |
 | `SettingsJson` / `Native` | 与 Rust 侧的 JSON 协议类型；`libentry.so` NAPI 方法与类型声明 |

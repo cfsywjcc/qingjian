@@ -31,6 +31,7 @@ export default class QingjianImeService extends InputMethodExtensionAbility {
     ImeSession.init();
     // 设置落盘（dataGroupIds 批下来时与主应用走共享沙箱）
     ImePrefs.init(this.context);
+    // 输入桩由 ImeSession.init 挂上；收到系统的空子类型（undefined）时 ImeSubtype 会立刻补报具体项
     // 剪贴板变化通知（只订阅 update，不读系统剪贴板内容）
     ClipboardWatcher.start();
     // 隐私政策：共享 prefs 可用时以主应用的同意状态为准；不可用时无法判定，不拦截以免键盘不可用

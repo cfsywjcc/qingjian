@@ -64,6 +64,8 @@ export class PanelController {
   /** 状态栏当前落点（px）：拖动基准从这里读，比读存盘值准（存盘可能早于 clamp） */
   private static statusX: number = 0;
   private static statusY: number = 0;
+  /** 本进程里用户拖过状态栏：存盘读不到时按内存落点恢复，别弹回右下角初始位置 */
+  private static statusPosDragged: boolean = false;
   private static textInputClient: inputMethodEngine.InputClient | undefined = undefined;
   private static kbController: inputMethodEngine.KeyboardController | undefined = undefined;
   private static delegate: inputMethodEngine.KeyboardDelegate = inputMethodEngine.getKeyboardDelegate();
@@ -848,7 +850,9 @@ export class PanelController {
       PanelController.cursorX = x;
       PanelController.cursorY = y;
       PanelController.cursorHeight = height;
-      if (PanelController.desktopMode && PanelController.panelShow) {
+      // 桌面形态一律跟着光标重贴：不再看 panelShow（show/hide 回调异步，连续上屏再输入时
+      // panelShow 可能滞后为 false，候选窗就不跟着光标走；面板没显示时 moveTo 也无害）
+      if (PanelController.desktopMode) {
         PanelController.moveDesktop();
       }
     };
@@ -1143,11 +1147,16 @@ export class PanelController {
     if (saved !== null) {
       return PanelController.statusClamp(saved[0], saved[1]);
     }
+    // 存盘值读不到（prefs 重读丢了）但本进程拖过：用内存落点，别每次唤起都弹回初始位置
+    if (PanelController.statusPosDragged) {
+      return PanelController.statusClamp(PanelController.statusX, PanelController.statusY);
+    }
     const margin = PanelController.vp2px(STATUS_MARGIN_VP);
     const w = PanelController.vp2px(STATUS_W_VP);
     const h = PanelController.vp2px(STATUS_H_VP);
+    // 初始落点再往上抬一个自身高度：贴右下角会被 2in1 底部系统任务栏挡住
     return [Math.max(0, PanelController.dWidthPx - w - margin),
-      Math.max(0, display.getDefaultDisplaySync().height - h - margin)];
+      Math.max(0, display.getDefaultDisplaySync().height - h - margin - h)];
   }
 
   /** 把落点夹在屏幕内（左上留出一点、右下留状态栏自身尺寸），拖动与恢复都走这里 */
@@ -1252,6 +1261,7 @@ export class PanelController {
 
   /** 拖动抬手：把当前落点写盘一次（重启后恢复） */
   public static commitStatusBarPos(): void {
+    PanelController.statusPosDragged = true;
     ImePrefs.setStatusBarPos(PanelController.statusX, PanelController.statusY);
   }
 
@@ -1654,11 +1664,18 @@ export class PanelController {
     }
     PanelController.desktopW = w;
     PanelController.desktopH = h;
-    panel.resize(w, h).catch((): void => {
+    panel.resize(w, h).then((): void => {
+      // 尺寸变了（候选行数 / 拼音行出现消失）重新贴回光标，别停在旧落点
+      if (PanelController.desktopMode) {
+        PanelController.moveDesktop();
+      }
+    }).catch((): void => {
     });
   }
 
-  /** 浮层贴到光标处：光标下方放不下翻上方，x 出右边界往左收（光标 y 是底部 y，px） */
+  /** 浮层贴到光标处：按光标上下剩余空间选边（下方多就贴光标下方，否则贴光标上方），
+   *  窗口高度变化（拼音行出现 / 消失、候选行数变化）时锚定边不动、不会上下来回跳；
+   *  只负责夹在屏幕内。光标 y 是底部 y（px），光标高 cursorHeight。 */
   public static moveDesktop(): void {
     const panel = PanelController.panel;
     if (panel === undefined || !PanelController.desktopMode) {
@@ -1672,17 +1689,32 @@ export class PanelController {
     const margin = PanelController.vp2px(DESKTOP_MARGIN_VP);
     const w = AppStorage.get<number>(ImeState.DESKTOP_W) ?? PanelController.desktopW;
     const h = AppStorage.get<number>(ImeState.DESKTOP_H) ?? PanelController.desktopH;
-    let y = PanelController.cursorY + margin;
-    if (dispH > 0 && h > 0 && y + h > dispH - margin) {
-      // 翻上方：光标顶 y - 光标高，再往上留一个浮层高
-      y = PanelController.cursorY - PanelController.cursorHeight - h - margin;
+    const cursorTop = PanelController.cursorY - PanelController.cursorHeight;
+    // 选边只看光标上下剩余空间，不看当前窗口高：原来「下方放不下就翻到上方」在临界位置
+    // 会因打拼音多出拼音行（窗口变高）而翻边、上屏后窗口变矮又翻回下方，候选窗每打一个字
+    // 就来回避让（看着像飘走）；锚定在光标顶 / 底后，高度变化只朝远离光标的一侧长
+    const spaceAbove = Math.max(0, cursorTop);
+    const spaceBelow = dispH > 0 ? Math.max(0, dispH - PanelController.cursorY) : 0;
+    const preferAbove = dispH > 0 && spaceAbove > spaceBelow;
+    let y = preferAbove ? cursorTop - margin - h : PanelController.cursorY + margin;
+    if (dispH > 0 && h > 0) {
+      const maxY = Math.max(0, dispH - h);
+      if (y > maxY) {
+        y = maxY;
+      }
     }
     if (y < 0) {
       y = 0;
     }
     let x = PanelController.cursorX;
-    if (PanelController.dWidthPx > 0 && w > 0 && x + w > PanelController.dWidthPx - margin) {
-      x = Math.max(0, PanelController.dWidthPx - margin - w);
+    if (PanelController.dWidthPx > 0 && w > 0) {
+      const maxX = Math.max(0, PanelController.dWidthPx - w - margin);
+      if (x > maxX) {
+        x = maxX;
+      }
+    }
+    if (x < 0) {
+      x = 0;
     }
     panel.moveTo(Math.round(x), Math.round(y)).catch((): void => {
     });

@@ -122,8 +122,12 @@ export class ImeTransfer {
     }
   }
 
-  /** 主应用：把状态快照里的设置同步进本端 prefs（不回写，不广播） */
+  /** 主应用：把状态快照里的设置同步进本端 prefs（不回写，不广播）。
+   *  共享沙箱可用时两端读同一份 prefs，设置以共享 prefs 为准，不让可能滞后的快照反向覆盖。 */
   public static hydrateSettings(): boolean {
+    if (ImePrefs.shared) {
+      return false;
+    }
     const state = ImeTransfer.readState();
     if (state === null || state.settings === undefined) {
       return false;

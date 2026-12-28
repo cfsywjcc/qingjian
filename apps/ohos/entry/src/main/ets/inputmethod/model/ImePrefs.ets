@@ -33,6 +33,8 @@ export class ImePrefs {
   public static shared: boolean = false;
   /** 当前实际打开的 dataGroupId（重开缓存时要用同一个） */
   private static groupId: string = '';
+  /** 内存里有还没刷盘的改动：reload 丢缓存前要先同步刷盘，否则刚写的值会丢 */
+  private static dirty: boolean = false;
   /** 设置写盘后的通知钩子：主应用与输入法扩展是两个进程，另一端要靠它知道设置变了
    *  （ImeSession.init 里挂上广播，避免 ImePrefs ↔ ImeSession 循环 import） */
   public static onSettingsPersisted: (() => void) | undefined = undefined;
@@ -93,6 +95,11 @@ export class ImePrefs {
     const ctx = ImePrefs.context;
     if (ctx === undefined || ImePrefs.store === undefined) {
       return;
+    }
+    // putSync 只写内存，原来异步 flush 还没落盘就被清缓存重开，会读回旧盘值把刚写的改动丢掉
+    // （状态栏 / 悬浮键盘位置表现为每次重新唤起都弹回初始位置）：丢缓存前先同步刷盘
+    if (ImePrefs.dirty) {
+      ImePrefs.flushStore();
     }
     try {
       if (ImePrefs.useGroup) {
@@ -183,16 +190,19 @@ export class ImePrefs {
 
   public static setBool(key: string, value: boolean): void {
     ImePrefs.store?.putSync(key, value);
+    ImePrefs.dirty = true;
     ImePrefs.flush();
   }
 
   public static setNumber(key: string, value: number): void {
     ImePrefs.store?.putSync(key, value);
+    ImePrefs.dirty = true;
     ImePrefs.flush();
   }
 
   public static setString(key: string, value: string): void {
     ImePrefs.store?.putSync(key, value);
+    ImePrefs.dirty = true;
     ImePrefs.flush();
   }
 
@@ -200,12 +210,28 @@ export class ImePrefs {
     ImePrefs.setString(key, JSON.stringify(value));
   }
 
-  private static flush(): void {
-    try {
-      ImePrefs.store?.flush();
-    } catch (err) {
-      // 写盘失败不影响本次会话
+  /** 同步落盘：putSync 只改内存，写完必须马上刷到文件——本端广播回声 / 下次 inputStart 的
+   *  reload 会清掉 prefs 缓存重读文件，异步 flush 没赶上的话新值就丢了 */
+  private static flushStore(): void {
+    const store = ImePrefs.store;
+    if (store === undefined) {
+      return;
     }
+    try {
+      store.flushSync();
+      ImePrefs.dirty = false;
+    } catch (err) {
+      // 同步刷盘失败退回异步 flush，至少还有机会落盘
+      try {
+        store.flush().catch((): void => {
+        });
+      } catch (inner) {
+      }
+    }
+  }
+
+  private static flush(): void {
+    ImePrefs.flushStore();
     if (ImePrefs.applyingRemote) {
       return;
     }
@@ -419,7 +445,8 @@ export class ImePrefs {
   }
 
   public static setFloatPos(x: number, y: number): void {
-    ImePrefs.setString('floatPos', JSON.stringify([Math.round(x), Math.round(y)]));
+    // 位置走内部状态：不触发设置广播 / 修订号（广播回声会重读 prefs 并整轮 syncEngine，拖完松手白做一遍）
+    ImePrefs.setInternal('floatPos', JSON.stringify([Math.round(x), Math.round(y)]));
   }
 
   /** 过滤掉已删除的工具 id（如旧版的「翻译」），避免工具栏留下点不动的空位 */
@@ -795,7 +822,8 @@ export class ImePrefs {
   }
 
   public static setStatusBarPos(x: number, y: number): void {
-    ImePrefs.setString('statusBarPos', JSON.stringify([Math.round(x), Math.round(y)]));
+    // 位置走内部状态：不触发设置广播 / 修订号（广播回声会重读 prefs 并整轮 syncEngine）
+    ImePrefs.setInternal('statusBarPos', JSON.stringify([Math.round(x), Math.round(y)]));
   }
 
   // ---------- 隐私政策同意（主应用首次启动与输入法扩展共用同一份 prefs） ----------
@@ -1066,7 +1094,8 @@ export class ImePrefs {
   public static setInternal(key: string, value: string): void {
     try {
       ImePrefs.store?.putSync(key, value);
-      ImePrefs.store?.flush();
+      ImePrefs.dirty = true;
+      ImePrefs.flushStore();
     } catch (err) {
       // 写盘失败下次再写
     }

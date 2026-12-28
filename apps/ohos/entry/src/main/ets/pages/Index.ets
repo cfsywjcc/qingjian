@@ -15,6 +15,7 @@ import { ImeShare } from '../inputmethod/model/ImeShare';
 import { ImeEngine } from '../inputmethod/model/ImeEngine';
 import { ImeState } from '../inputmethod/model/ImeState';
 import { DeviceKind } from '../inputmethod/model/DeviceKind';
+import { Palette } from '../inputmethod/model/Palette';
 import { SettingsNav } from '../settings/SettingsNav';
 import { SettingsBack } from '../settings/SettingsUI';
 import { VocabView } from '../settings/VocabView';
@@ -153,14 +154,33 @@ struct SettingsHome {
       ImeSession.init();
     }
     // 共享目录只做文件中转：先读扩展写来的状态快照（设置/统计/生词本/词库）
-    ImeTransfer.hydrateSettings();
+    this.syncFromSnapshot();
     this.refresh();
     this.startStateWatcher();
     // 共享目录探测是异步的：冷启动时首帧可能还没拿到目录，探测结束后补读一次并请求扩展刷新
     void ImeShare.init(ctx).then((): void => {
+      this.syncFromSnapshot();
       this.refresh();
       this.requestSnapshotRefresh();
     });
+  }
+
+  /** 把扩展写来的最新设置快照并进本端（本端有未消费的设置改动时 hydrate 会自己跳过） */
+  private syncFromSnapshot(): void {
+    if (ImeEngine.extension) {
+      return;
+    }
+    if (ImePrefs.shared) {
+      // 同一份共享 prefs：扩展写完本端缓存可能还是旧的，重开读盘即可（快照不覆盖设置）
+      ImePrefs.reload();
+      ImePrefs.loadIntoStorage();
+      Palette.refresh();
+      return;
+    }
+    if (ImeTransfer.hydrateSettings()) {
+      ImePrefs.loadIntoStorage();
+      Palette.refresh();
+    }
   }
 
   /** 前台时对比快照文件时间戳：扩展写完新快照没收到广播也能在 1.5s 内刷新界面 */
@@ -176,6 +196,8 @@ struct SettingsHome {
       const at = this.stateAt();
       if (at !== this.lastStateAt) {
         this.lastStateAt = at;
+        // 扩展改了设置后写的新快照：先并进本端设置，再通知页面重读
+        this.syncFromSnapshot();
         ImeState.bumpRevision();
       }
     }, 1500);
@@ -231,6 +253,8 @@ struct SettingsHome {
     if (!this.privacyAgreed) {
       return;
     }
+    // 从输入法 / 其他应用切回来：键盘面板里改的设置先经快照并进本端，再读界面
+    this.syncFromSnapshot();
     this.lastStateAt = this.stateAt();
     this.refresh();
     this.requestSnapshotRefresh();
@@ -320,7 +344,8 @@ struct SettingsHome {
     const state = ImeTransfer.readState();
     if (state !== null && state.at > this.snapshotBase) {
       this.lastStateAt = state.at;
-      // 统一走修订号：首页刷新 + 当前二级页（输入统计 / 设置页）各自重读
+      // 新快照里的设置先并进本端，再统一走修订号：首页刷新 + 当前二级页各自重读
+      this.syncFromSnapshot();
       ImeState.bumpRevision();
       return;
     }

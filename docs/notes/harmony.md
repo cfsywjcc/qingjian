@@ -3,11 +3,46 @@
 鸿蒙端（`apps/ohos`）怎么接到框架与 Rust 内核、踩过的坑。设计见 [design/harmony-ui.md](../design/harmony-ui.md)，任务规划见 [plan/ohos-core.md](../plan/ohos-core.md)。
 对应安卓端各功能怎么接 Core 的记录是 [notes/android.md](android.md)，本文件同它的角色，按时间追加。
 
+## 2026-12-27 从别的输入法切回青简后输入方式面板混着上一个输入法的条目（真机复现，已修）
+
+- **现象**：从其它输入法切回青简后，系统输入方式面板只展示青简配置里的一部分（中文 / 英文），其余条目仍是上一个输入法的；点那些条目会切回上一个输入法，有概率复现。
+- **根因（两层）**：系统按「切换输入法」拉起扩展时，IMF `StartSwitch` 走 `GetValidSubtype(空 subName)`，把回调子类型的 `id/name` 写成字面量 `"undefined"`，`ime_cfg` 的 `currentSubName` 也留空，等输入法自己补报一个具体子类型（小艺就是这么做的：`OnSetSubtype` 收到 undefined 立刻 `switchCurrentInputMethodSubtype("InputZhService")`，随后系统再发一条带真实 `subtypeId` 的 `onInputMethodChange`）。上一版的 `ensureBound` 用 `getCurrentInputMethodSubtype().id` 判断是否已绑——IMF `ImeInfoInquirer::GetCurrentSubtype` 在 cfg 里找不到 `currentSubName` 时会回退返回 `subProps[0]`（id 是 `pinyin26`），于是青简误判「已绑定」，从不调 `switchCurrentInputMethodSubtype`。这是第一层，补上立刻补报后仍**有概率**复现：场景板（`com.ohos.sceneboard` `InputMethodPanelViewModel`）收到 undefined 这条 `onInputMethodChange` 时，因为方法名变了走 `MethodChange`，随后 `initLanguageList` 读到的还是上一个输入法（小艺）的列表（4 组）；紧接着它会按「语言变了」(`isInputMethodSubtypeEqual left != right` → `LanguageChange`) 调 `updateSubtypeIcon` / `getDefaultLanguageMode` 并于异步列表重建（`getInputMethods → listInputMethodSubtype → dealInputMethod`）交错。**关键在 `GetValidSubtype` 只改 id/name，其余字段（label/locale/language/mode）取配置第一条**：青简原第一条是中文 `pinyin26`，empty 子类型是中文，`LanguageChange` 分支会去逐项改旧列表并触发 `getDefaultLanguageMode`/`add language item`（把青简 6 条追加进旧列表、标题被改成英文 26 键），等真正的列表回调 `dealInputMethod` 回来时全部匹配已有项、不再走 `add language item`/`parseLanguageList` 重建，面板就留着「小艺旧条目 + 青简几条」的混合列表；点旧条目即切回小艺。小艺→讯飞从复现不了，是因为讯飞配置第一条就是英文（`InputMethodExtUSAbility`，locale en-US）：场景板收到的是英文 undefined 子类型，不会走上面那串中文改列表分支。另外我们的补报时刻也会和场景板这条异步链抢时间（onCreate 同步拨 / 定时 12ms / 150ms 都试过，hvigor 装机多轮各有 1/3~5/6 失败，且场景板内部两条异步链本身也有竞态——日志里 `add language item` 跑到 `Succeeded in listing inputMethodSubtype` 前面的轮次就会坏）。
+- **修**：
+  1. `resources/base/profile/input_method_config.json` 与 `ImeSubtype.SUBTYPES` 把 `english26`（en-US）挪到**第一条**（其余顺序不变；`mode` 按方案区分 `lower/double/wubi/zhuyin`，与系统按 locale 推导 language 一致）。这样切换时场景板收到的 undefined 子类型是英文，走的分支不再改上一个输入法的列表，列表重建稳定完成。
+  2. `ImeSubtype.ets`：用 `bound` 标志判断是否真的绑到具体子类型（`setSubtype` 收到有效 id 才置真，不再信 `getCurrentInputMethodSubtype()` 的回退值）；`onSystemSubtype` 收到空 / `"undefined"` 置假并**立刻** `bindUnbound()` 补报当前方案 / 英文子类型（对齐小艺）；`ensureBound` 看 `bound`，拨不动仍记 `pendingSubtype` 给 `flushPending` / `syncEngine`；`report` 对 `pending` 中同一 id 去重。`InputMethodService.onCreate` 不再需要任何延时补报。
+- **真机验证**（设备 `3QC0225624000484`，hvigor 构建 + `hdc install -r`）：按用户路径循环 12 轮——`ime -s 小艺` → 杀掉青简进程造冷启动 → 点开小艺输入方式面板关闭 → 开输入法列表点青简RQ → 再开输入方式面板 dumpLayout，12/12 面板 7 行全是青简（`英文 26 键` / 中文组 `拼音 26 键×2、双拼、五笔 86` / `注音大千` / `日语罗马音`，选中项 `拼音 26 键`），无小艺条目；另测青简→讯飞→青简、讯飞面板 2 项正常。hilog 可见 `subtype unbound, bind now` → `switch subtype: com.rqxjqr.zhenjian|pinyin26`，场景板 `left:{id:"undefined",label:"英文 26 键",locale:"en-US",language:"english"}`。
+
+## 2026-12-27 常驻状态栏位置唤起重置（代码已修，待真机验）
+
+- **现象**：PC 形态下拖动常驻状态栏，每次重新唤起输入法（换输入框 / 收键盘再点）都回到右下角初始位置，位置存不住。
+- **根因**：`ImePrefs.putSync` 只写内存，原来落盘调的是异步 `flush()`；而 `ImePrefs.reload()` 会
+  `removePreferencesFromCacheSync` 后重开重读盘。位置写完后本端 `onSettingsPersisted` 50 ms 后广播设置变更，
+  扩展订阅同一事件收到回声就 `reload()`，加上每次 `inputStart` 的 `syncEngine()` 也 `reload()`——异步 flush
+  还没落盘就先清了缓存，刚写的位置被旧盘值盖掉，下一次 `syncStatusBar → statusDefaultPos` 读不到就落回默认右下角。
+  悬浮键盘 `floatPos` 同一写法同一风险。
+- **修**：`ImePrefs` 落盘统一走 `flushSync()`（`flushStore`，失败退回异步 flush，记 `dirty`）；`reload()` 丢缓存前
+  若 `dirty` 先同步刷盘，之后重读不会丢刚写的值。`statusBarPos` / `floatPos` 改走 `setInternal`（不触发设置广播 /
+  修订号，省掉拖完松手触发的一整轮 `reload + syncEngine + publishState`）。`PanelController` 加
+  `statusPosDragged`：本进程拖过而盘上读不到时按内存 `statusX/Y`（再 clamp）恢复，不弹回默认落点。
+- **状态栏初始位置抬高一个身位**：默认落点底边再减去一个状态栏自身高度（`STATUS_H_VP`），避开 2in1 底部系统任务栏
+  （原来贴右下角会被任务栏挡住）；用户拖过的存盘位置不受影响。
+- **桌面候选窗不跟随光标**：`cursorContextChange` 回调原来只在 `desktopMode && panelShow` 时 `moveDesktop()`；
+  `panelShow` 靠异步 show/hide 回调翻，连续上屏再输入时可能滞后为 false，光标变了也不重贴。改成桌面形态就无条件
+  跟随（对齐参考工程 `KeyboardController` 的 cursor 回调直接 `MovePosition`）；另在 `syncDesktopSize()` resize 完成后
+  补一次 `moveDesktop()`，候选行数 / 拼音行变化后也重新贴回光标。
+- **打拼音时候选窗「飘走」、上屏又回来**：`moveDesktop` 原来「光标下方放得下就放下方，放不下翻上方」，判据用当前
+  窗口高 `h`。桌面候选窗固定 9 行很高，而打拼音时多一条拼音行（窗口更高）、上屏后又变矮——光标在临界位置附近时，
+  打拼音窗口变高就翻到光标上方、上屏变矮又翻回下方，如此循环，看着像飘走/忽上忽下。改成**按光标上下剩余空间选边**
+  （`spaceAbove > spaceBelow` 就贴光标上方，否则贴下方），判据与窗口高无关；贴边时锚定光标顶 / 底（上边 `cursorTop
+  - margin - h`、下边 `cursorY + margin`），窗口高度变化只朝远离光标一侧伸缩，边不动；最后只做屏幕内夹紧（上方
+  不够贴顶 `y = 0`、下方不够贴底 `maxY`），不再出现临界翻边。
+
 ## 2026-12-26 剪贴板稳定记录 + 状态实时刷新（代码完成，待真机验）
 
 - **剪贴板不再靠读系统剪贴板**：原来只在打开剪贴板面板 / 安全粘贴时调 `pasteboard.getData()`，普通输入框里剪切、复制根本不会记录，且 `getData` 从 API 12 起要受限权限 `READ_PASTEBOARD`，时灵时不灵。现在不需要权限：输入法本来就能看到输入框全文和选区——`ClipboardWatcher`（`inputmethod/model/ClipboardWatcher.ets`）在扩展 `onCreate` 订阅 `pasteboard.on('update')`（只通知剪贴板变了，不读内容），在 `PanelController.registerListeners` 里挂 `KeyboardDelegate.on('textChange')` 与 `on('selectionChange')`，`inputStart` 用 `InputClient.getTextIndexAtCursorSync / getForwardSync / getBackwardSync` 拉当前全文与光标位置（注意 SDK 的 Forward 指光标前、Backward 指光标后）。剪贴板 update 后延迟 90ms 判定：正文刚变短→取新旧文最长公共前后缀之间被删掉的那段（剪切，600ms 窗口内且与 update 时刻相邻才算，避免把删除键误记成剪切）；否则取当前选区切片（复制）；选区被立即收起时用 600ms 内最近一次非空选区文字兜底。同一段文字 1s 内只记一次；同一选区记过之后只要选区没变，后续无关的 update 不再重复记它（`recordedSelStart/End/Text`，选区变化时清空）；从剪贴板 / 常用语面板点「复制」自己 `setData` 时 `suppressOwnWrite` 吞掉下一次 update（最长 2s，不看固定短窗口），`ImeSession.addClip` 调 `noteOwnAdd` 同步去重状态。内核 `ClipboardHistory::add` 本身同文置顶不产生重复条目。旧 `ImeSession.syncPasteboard()` 已删，`openClipboard` 只重读 `ClipboardStore`；安全粘贴仍走 PasteButton 临时授权读剪贴板。
 - **状态刷新统一走修订号**：新增 `ImeState.REVISION`（AppStorage 数值）。`ImePrefs.flush()`（写设置）、`applySnapshot`（远端设置快照真的变了）、扩展 `ImeTransfer` 写完 `ime-to-main.json` 都会推它；新增公共事件 `qingjian.state_changed`（扩展写完快照广播），主应用 `ImeSession` 订阅后 `bumpRevision()`。`ImeSession.syncEngine()` 在非扩展进程不再因 `ImeEngine.ready()` 为假直接 return——改为 `hydrateSettings + reload + loadIntoStorage + Palette.refresh + bumpRevision`（原来主应用收到设置广播等于没处理，设置子页只能切页重建才刷新）。`ImeTransfer.hydrateSettings` 先比 JSON 快照，设置没变就不整份回写 prefs（快照每次上屏/停键盘都会重写，避免无谓写盘和惊动界面）。`applyFrame` 有 `commit` 且非同步帧时 `ImeDataSync.publishStateSoon()`，打字停顿约 400ms 后统计就推给主应用。
 - **页面订阅**：首页 `SettingsHome`、输入统计 `StatsSettingsPage`、`VocabView`、`SettingsNav` 与 输入 / 键盘 / 外观 / 手写 / 快捷键 / 语音 / 词库 / 剪贴板 各子页都加 `@StorageProp(ImeState.REVISION) @Watch` 重读本地状态；`SettingsHome` 前台每 1.5s 对比 `ime-to-main.json` 的 `at` 兜底广播丢失，`pollSnapshot` 看到新快照也 `bumpRevision()`。
+- **键盘面板改设置后切回主应用不刷新（2026-12-26 晚）**：主页 `onPageShow` / 快照轮询看到新 `state.at` / 快照轮询命中时先 `syncFromSnapshot()` 再 `refresh()`；`syncFromSnapshot` 在共享 prefs 可用时改为 `ImePrefs.reload() + loadIntoStorage + Palette.refresh`（同一份 prefs 以盘上为准，不用可能滞后的快照反向覆盖），没有共享 prefs 才 `hydrateSettings()` 应用快照（`hydrateSettings` 开头 `ImePrefs.shared` 直接跳过）。主应用 `STATE_EVENT` 同样区分共享/非共享两条路，`SETTINGS_EVENT` 仍只重读 prefs。
 - **@Builder 按值传参不刷新（2026-12-26 晚定位）**：设置主页各行的值（输入方案 / 键盘高度 / 外观主题 / 学习语言 / 剪贴板 / 关于）走 `navRow(new SettingsRow(...))` 这种带值参数的 `@Builder`，ArkUI 对按值传参的 Builder 不会随状态变化重建节点——所以改完设置主页仍显示旧值，要切 tab 重建页面才更新；输入统计页的 `bigStat / qualityCell / valueRow / vocabLevelRow`、外观页 `themeCard` 同样。现全部改成 `@Component + @Prop`（`HomeSettingsRow`、`StatsBigValue`、`StatsQualityCell`、`StatsValueRow`、`StatsVocabLevelRow`；外观主题卡直接内联到 ForEach，`palettes` 改 `@State`）。语音识别行保留但行尾不再显示「未配置」。
 - **状态刷新回归修复（2026-12-26 晚）**：`ImePrefs.flush()` 改为先写共享目录请求（`onPersist → publishSettings`）再 `bumpRevision()`，`publishSettings/sendCommand` 的 `seq` 取 `max(now, 旧请求 seq+1, 快照 seq+1)` 严格递增（同毫秒连改不撞号）；`hydrateSettings()` 只在启动与主应用收到 `STATE_EVENT` 时执行，不再放进每次页面 `refresh()`（以前刷新时先 hydrate 旧快照，把本端刚写的设置盖回旧值，表现为输入方案 / 键盘高度 / 学习语言 / 主题切换后不刷新，要切页或切 tab 才变）。主应用 `SETTINGS_EVENT` 只 `reload prefs + loadIntoStorage + Palette.refresh`，不再 hydrate；扩展侧改设置（键盘面板设置页）无待消费请求时立刻 `publishState()` 写新快照给主应用；扩展 `consume()` 后照旧写快照。首页去掉「语音识别」行（主应用拿不到扩展的 `voiceLocalReady`，恒显示未配置），主题名用 `themeDisplayName()`（引擎中文名，兜底内置中文表）修掉非首主题显示英文 id。
 - **全键盘数字与本地粘贴修复**：数字键统一走 `ImeSession.inputDigit`（注入与本地兜底共用）：无组句直接上屏数字并 `punctuate` 记直通（`3.` 保持半角）；组句中 1–9 仅当前页确有该格候选才选（越界 / 0 / 已在直输段则接进组句，如 `gpt6` / `foo1`），注音与算式模式仍进引擎。修掉数字首按被 `inputChar` 塞成拼音组句、第二次按 1 误选上屏而 2–9 无反应、0 只能不断接进组句的问题。本地模式 Ctrl+V 不再发 `ExtendAction.PASTE`（目标输入框需要 `READ_PASTEBOARD`，普通应用拿不到），改调 `ImeSession.safePaste()`：可读系统剪贴板就贴当前内容，读不到退回剪贴板历史最近一条（复制内容由 `ClipboardWatcher` 记录）。

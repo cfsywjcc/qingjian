@@ -81,7 +81,7 @@ ImeSession.init → ImePrefs.init → KeyFeedback.init → PanelController.onCre
 | `ImeState` | AppStorage 键常量与状态守卫（`setString/setNumber/setBool/setStringArray`，值没变不写，避免整页重建）；`SHIFT` 三态（`SHIFT_OFF/ONCE/LOCKED`）；`MODE`/`PREV_MODE`/`ZH_MODE`（中文键盘形态唯一真源）；`PANEL_W/H`、`PANEL_H`、`STRIP`、`DESKTOP*`、`EDIT_*`、`PAL_*` 等 |
 | `ImePrefs` | preferences（`qj_prefs`，优先共享沙箱，失败退回本沙箱）；`zhMode`、学习语言、主题、字号、标点全半角、剪贴板条数、常用语/剪贴板数据、云/语音配置；`flush()` 落盘并触发跨进程广播 |
 | `PanelController` | 输入法框架事件、面板内容加载（键盘页/面板页/桌面状态栏页）、面板高度与屏幕尺寸（严格单向流：`refreshDisplay()` → `resize` → `onAreaChange`/`reportUiArea()`；键盘高度 = 屏高 × 0.38 × scale + 固定条，贴底封顶 70%）；`OHOS_BAR`（开源鸿蒙适配底栏 34vp）；子类型回调 |
-| `ImeSubtype` | 子类型定义（中/英/各方案）与 `switchCurrentInputMethodSubtype`；切前校验当前输入法、竞态记 `pendingSubtype`；`ensureBound()` 补绑 |
+| `ImeSubtype` | 子类型定义（中/英/各方案）与 `switchCurrentInputMethodSubtype`；切前校验当前输入法、竞态记 `pendingSubtype`；`setSubtype` 收到 `undefined` 立刻补报（`bound` 标志，不信任 `getCurrentInputMethodSubtype()` 的回退值）；配置第一条必须是英文子类型（空子类型字段取第一条，否则场景板列表重建会混入上一个输入法的条目） |
 | `FloatingEditorModel` / `PanelStores` | 编辑框缓冲/光标/字段/分组纯逻辑；剪贴板历史与常用语存储（按条数截断） |
 | `StripRenderer` / `DesktopRenderer` | 调 `qj_render_strip`/`qj_copy_strip` 与 `qj_render_candidates`/`qj_copy_candidates` 显示候选条与桌面候选窗；`Image` 必须 `syncLoad(true)` |
 | `Palette` | 调 `qj_keyboard_palette(theme, dark)` 按主题 + 深浅色取键盘配色并写入 `PAL_*`；内核未就绪时用与 resources 一致的兜底值 |

@@ -185,9 +185,14 @@ export class ImeSession {
         if (ImeEngine.extension) {
           return;
         }
-        // 扩展写来新快照：先把它带来的设置同步进本端（有未消费的本地改动时会自动跳过），
-        // 再通知各页面重读；不要把 hydrate 放到每次页面 refresh 里（本地刚改的值会被旧快照盖回）
-        if (ImeTransfer.hydrateSettings()) {
+        // 扩展写来新快照：先把设置同步进本端（共享 prefs 时重读即可；否则应用快照设置，
+        // 有未消费的本地改动时 hydrate 会自己跳过），再通知各页面重读；
+        // 不要把 hydrate 放到每次页面 refresh 里（本地刚改的值会被旧快照盖回）
+        if (ImePrefs.shared) {
+          ImePrefs.reload();
+          ImePrefs.loadIntoStorage();
+          Palette.refresh();
+        } else if (ImeTransfer.hydrateSettings()) {
           ImePrefs.loadIntoStorage();
           Palette.refresh();
         }
